@@ -1,0 +1,32 @@
+# Render 部署蓝图（重建配方）
+# 说明：gva-test / gva-web 两个服务最初是手动在控制台创建的。
+# 本文件用于日后一键重建整套环境（新账号/误删时）：在 Render 选 New > Blueprint 指向本仓库即可。
+# 注意：用蓝图会新建一组服务，不会影响现有服务；数据库密码等密钥不会写在本文件里。
+services:
+  - type: web
+    name: gva-test
+    runtime: docker
+    region: frankfurt
+    plan: free
+    branch: main
+    rootDir: server
+    dockerfilePath: ./Dockerfile
+    envVars:
+      - key: GVA_PGSQL_PASSWORD
+        sync: false # 部署时手动填入 Neon 数据库密码
+      - key: GVA_JWT_SIGNING_KEY
+        generateValue: true
+  - type: web
+    name: gva-web
+    runtime: static
+    branch: main
+    rootDir: web
+    buildCommand: npm install && npm run build
+    staticPublishPath: dist
+    routes:
+      - type: rewrite
+        source: /api/*
+        destination: https://gva-test.onrender.com/*
+      - type: rewrite
+        source: /*
+        destination: /index.html
