@@ -39,7 +39,7 @@ func (i *InitDB) PgsqlEmptyDsn() string {
 	if i.Port == "" {
 		i.Port = "5432"
 	}
-	return "host=" + i.Host + " user=" + i.UserName + " password=" + i.Password + " port=" + i.Port + " dbname=" + "postgres" + " " + "sslmode=disable TimeZone=Asia/Shanghai"
+	return "host=" + i.Host + " user=" + i.UserName + " password=" + i.Password + " port=" + i.Port + " dbname=" + "postgres" + " " + "sslmode=require TimeZone=Asia/Shanghai"
 }
 
 // SqliteEmptyDsn sqlite 空数据库 建库链接
@@ -84,7 +84,7 @@ func (i *InitDB) ToPgsqlConfig() config.Pgsql {
 			MaxIdleConns: 10,
 			MaxOpenConns: 100,
 			LogMode:      "error",
-			Config:       "sslmode=disable TimeZone=Asia/Shanghai",
+			Config:       "sslmode=require TimeZone=Asia/Shanghai",
 		},
 	}
 }
