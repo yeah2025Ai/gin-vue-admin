@@ -24,6 +24,15 @@ func Viper() *viper.Viper {
 	if err != nil {
 		panic(fmt.Errorf("fatal error config file: %w", err))
 	}
+	// 部署固化：敏感配置优先从环境变量读取（密码与密钥不写入仓库）
+	// GVA_PGSQL_PASSWORD = 数据库密码，GVA_JWT_SIGNING_KEY = JWT 签名密钥
+	if envVal := os.Getenv("GVA_PGSQL_PASSWORD"); envVal != "" {
+		v.Set("pgsql.password", envVal)
+	}
+	if envVal := os.Getenv("GVA_JWT_SIGNING_KEY"); envVal != "" {
+		v.Set("jwt.signing-key", envVal)
+	}
+
 	v.WatchConfig()
 
 	v.OnConfigChange(func(e fsnotify.Event) {
