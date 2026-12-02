@@ -644,14 +644,14 @@ func (s *PerfService) CopyPeriod(sourceID uint, newMonth, newName string) (perf.
 	return np, nil
 }
 
-// DeletePeriod 删除草稿周期（仅状态 0），连带名单/任务/评分/周期数据/结果
+// DeletePeriod 删除未公布的周期（状态<4），连带名单/任务/评分/周期数据/结果
 func (s *PerfService) DeletePeriod(periodID uint) error {
 	var p perf.Period
 	if err := global.GVA_DB.First(&p, periodID).Error; err != nil {
 		return err
 	}
-	if p.Status != 0 {
-		return errors.New("只能删除草稿状态的周期；已开始的周期请走关周期")
+	if p.Status >= 4 {
+		return errors.New("已公布/已关闭的周期不能删除")
 	}
 	db := global.GVA_DB
 	var assignIDs []uint

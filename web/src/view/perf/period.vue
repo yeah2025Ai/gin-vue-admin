@@ -24,7 +24,7 @@
             <el-button type="primary" link @click="openData(scope.row)">数据录入</el-button>
             <el-button type="primary" link @click="openResults(scope.row)">结果</el-button>
             <el-button type="primary" link @click="openCopy(scope.row)">复制</el-button>
-            <el-button v-if="scope.row.status === 0" type="danger" link @click="doDelete(scope.row)">删除</el-button>
+            <el-button v-if="scope.row.status < 4" type="danger" link @click="doDelete(scope.row)">删除</el-button>
             <el-button type="danger" link @click="doClose(scope.row)">关周期</el-button>
           </template>
         </el-table-column>
@@ -388,7 +388,7 @@ const openCopy = async (row) => {
 }
 
 const doDelete = async (row) => {
-  await ElMessageBox.confirm(`确认删除草稿周期「${row.name}」？名单与任务会一并删除`, '删除周期', { type: 'warning' }).catch(() => Promise.reject())
+  await ElMessageBox.confirm(`确认删除周期「${row.name}」？名单、任务与评分会一并删除`, '删除周期', { type: 'warning' }).catch(() => Promise.reject())
   const res = await deletePerfPeriod(row.ID)
   if (res.code === 0) {
     ElMessage.success('已删除')

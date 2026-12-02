@@ -166,7 +166,10 @@ func seedPerf() error {
 	if err := syncPerfMenus(); err != nil {
 		return err
 	}
-	return syncPerfRoster()
+	if err := syncPerfRoster(); err != nil {
+		return err
+	}
+	return syncDecemberPeriods()
 	global.GVA_LOG.Info("perf seed data synced", zap.Int("templates", len(sf.Templates)))
 	return nil
 }
@@ -443,6 +446,64 @@ func syncPerfRoster() error {
 				}).Error; err != nil {
 					return err
 				}
+			}
+		}
+	}
+	return nil
+}
+
+// perfDecemberSpec 2026-12 各项目参评名单（用户 2026-12-02 指示脚本注入）：用户名 -> 岗位模板名
+var perfDecemberSpec = []struct {
+	ProjectCode, PeriodName string
+	Members                 [][2]string
+}{
+	{"HUAXING", "华兴矿业2026年12月考核", [][2]string{
+		{"caoquanwei", "项目经理"}, {"zhangrongyang", "矿长"}, {"chenyao", "磅房会计"}, {"chenchaogen", "爆破工"},
+		{"penghuahu", "机械管理员"}, {"yuandehong", "机修工"}, {"weiyongfeng", "库管员"}, {"suwenyuan", "库管员"},
+		{"xulingxue", "生产线生产及维保"}, {"xumingdong", "生产线生产及维保"},
+	}},
+	{"GLC", "GLC矿2026年12月考核", [][2]string{
+		{"zhuguangbing", "项目经理"}, {"mouchaoyun", "矿长（兼生产线生产及维保、库管）"}, {"songcongrong", "磅房会计（兼厨房管理）"},
+		{"yedaobao", "机械管理员"}, {"tianjun", "机械管理员"}, {"wangjiansheng", "生产线生产与维保"},
+	}},
+	{"CCB", "CCB搅拌站2026年12月考核", [][2]string{
+		{"liangchangfu", "站长兼车辆管理兼施工现场勘察"}, {"renyubing", "泵送工兼施工现场勘察"}, {"liweican", "实验室主任"},
+		{"caizimeng", "公司汽修驻搅拌站"}, {"zhangshuying", "公司电工兼搅拌站库管"}, {"zhangzike", "生产线"}, {"yangjinyu", "磅房会计"},
+	}},
+	{"BGL", "办公楼2026年12月考核", [][2]string{
+		{"qixianjie", "绩效专员"},
+	}},
+}
+
+// syncDecemberPeriods 建好 2026-12 四个项目周期（草稿）并关联参评账户；已存在的周期不重复建
+func syncDecemberPeriods() error {
+	db := global.GVA_DB
+	for _, spec := range perfDecemberSpec {
+		var proj perf.Project
+		if err := db.Where("code = ?", spec.ProjectCode).First(&proj).Error; err != nil {
+			continue
+		}
+		var cnt int64
+		db.Model(&perf.Period{}).Where("project_id = ? AND year_month = ?", proj.ID, "2026-12").Count(&cnt)
+		if cnt > 0 {
+			continue
+		}
+		period := perf.Period{ProjectID: proj.ID, YearMonth: "2026-12", Name: spec.PeriodName, Status: 0}
+		if err := db.Create(&period).Error; err != nil {
+			return err
+		}
+		for _, m := range spec.Members {
+			var user system.SysUser
+			if err := db.Where("username = ?", m[0]).First(&user).Error; err != nil {
+				continue
+			}
+			var tpl perf.Template
+			if err := db.Where("project_id = ? AND position_name = ?", proj.ID, m[1]).First(&tpl).Error; err != nil {
+				continue
+			}
+			part := perf.PeriodParticipant{PeriodID: period.ID, ProjectID: proj.ID, UserID: user.ID, TemplateID: tpl.ID}
+			if err := db.Where("period_id = ? AND user_id = ?", period.ID, user.ID).FirstOrCreate(&part).Error; err != nil {
+				return err
 			}
 		}
 	}
