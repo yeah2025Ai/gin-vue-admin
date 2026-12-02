@@ -20,12 +20,12 @@
           <template #default="scope">
             <el-button type="primary" link @click="openEdit(scope.row)">编辑</el-button>
             <el-button type="primary" link @click="openParticipants(scope.row)">参评名单</el-button>
-            <el-button type="primary" link @click="doExpand(scope.row)">展开任务</el-button>
-            <el-button type="primary" link @click="openData(scope.row)">数据录入</el-button>
+            <el-button type="primary" link @click="doExpand(scope.row)">启用评分</el-button>
+            <el-button type="primary" link @click="openData(scope.row)">修改指标</el-button>
             <el-button type="primary" link @click="openResults(scope.row)">结果</el-button>
             <el-button type="primary" link @click="openCopy(scope.row)">复制</el-button>
             <el-button v-if="scope.row.status < 4" type="danger" link @click="doDelete(scope.row)">删除</el-button>
-            <el-button type="danger" link @click="doClose(scope.row)">关周期</el-button>
+            <el-button type="danger" link @click="doClose(scope.row)">停止打分</el-button>
             <el-button v-if="scope.row.status === 1" type="warning" link @click="doFillTest(scope.row)">填充测试数据</el-button>
             <el-button v-if="scope.row.status === 1" type="warning" link @click="doClearTest(scope.row)">清除测试数据</el-button>
           </template>
@@ -88,7 +88,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="dataVisible" title="共享指标数据录入（Z1）" width="640px">
+    <el-dialog v-model="dataVisible" title="共享指标修改（Z1）" width="640px">
       <el-table :data="periodData" style="width: 100%">
         <el-table-column align="left" label="指标" min-width="140">
           <template #default="scope">{{ scope.row.metric.name }}（{{ scope.row.metric.unit }}）</template>
@@ -173,7 +173,7 @@
       </el-table>
     </el-dialog>
 
-    <el-dialog v-model="pendingVisible" title="未交名单（关周期被拦截）" width="560px">
+    <el-dialog v-model="pendingVisible" title="未交名单（停止打分被拦截）" width="560px">
       <el-table :data="pendingList" style="width: 100%">
         <el-table-column align="left" label="评分人（未交）" prop="evaluatorName" />
         <el-table-column align="left" label="被评人" prop="evaluateeName" />
@@ -282,11 +282,11 @@ const saveParticipants = async () => {
 
 const doExpand = async (row) => {
   try {
-    await ElMessageBox.confirm(`确认按模板规则为「${row.name}」展开全部评分任务？展开后名单不可再改。`, '展开任务', { type: 'warning' })
+    await ElMessageBox.confirm(`确认按模板规则为「${row.name}」启用评分？启用后将生成全部评分任务，名单不可再改。`, '启用评分', { type: 'warning' })
   } catch { return }
   const res = await expandPerfPeriod({ periodId: row.ID })
   if (res.code === 0) {
-    ElMessage.success(`已展开：${res.data.evaluations} 个被评人，${res.data.assignments} 条评分任务`)
+    ElMessage.success(`已启用评分：${res.data.evaluations} 个被评人，${res.data.assignments} 条评分任务`)
     await loadPeriods()
   }
 }
@@ -407,7 +407,7 @@ const openCopy = async (row) => {
   if (value === undefined) return
   const res = await copyPerfPeriod({ sourceId: row.ID, month: value || '' })
   if (res.code === 0) {
-    ElMessage.success(`已复制为「${res.data.name}」（草稿），请核对参评名单后展开任务`)
+    ElMessage.success(`已复制为「${res.data.name}」（草稿），请核对参评名单后启用评分`)
     getTableData()
   }
 }
@@ -423,11 +423,11 @@ const doDelete = async (row) => {
 
 const doClose = async (row) => {
   try {
-    await ElMessageBox.confirm(`确认关闭「${row.name}」并汇总成绩？未交齐时会列出未交名单。`, '关周期', { type: 'warning' })
+    await ElMessageBox.confirm(`确认对「${row.name}」停止打分并汇总成绩？未交齐时会列出未交名单。`, '停止打分', { type: 'warning' })
   } catch { return }
   const res = await closePerfPeriod({ periodId: row.ID })
   if (res.code === 0) {
-    ElMessage.success('已关周期并完成汇总')
+    ElMessage.success('已停止打分并完成汇总')
     await loadPeriods()
   } else if (res.data && res.data.length) {
     pendingList.value = res.data
@@ -448,12 +448,12 @@ const doFillTest = async (row) => {
 
 const doClearTest = async (row) => {
   try {
-    await ElMessageBox.confirm(`确认清除「${row.name}」的全部已提交评分与数据录入？周期将回到刚展开状态，此操作不可恢复。`, '清除测试数据', { type: 'error' })
+    await ElMessageBox.confirm(`确认清除「${row.name}」的全部已提交评分与指标数据？周期将回到刚启用评分状态，此操作不可恢复。`, '清除测试数据', { type: 'error' })
   } catch { return }
   const res = await clearPerfTestData({ periodId: row.ID })
   if (res.code === 0) {
     const d = res.data || {}
-    ElMessage.success(`已清除：评分 ${d.clearedScores || 0} 条，数据录入 ${d.clearedData || 0} 条`)
+    ElMessage.success(`已清除：评分 ${d.clearedScores || 0} 条，指标数据 ${d.clearedData || 0} 条`)
   }
 }
 

@@ -117,6 +117,15 @@ func seedPerf() error {
 		if err := db.Where("project_id = ? AND position_name = ?", tpl.ProjectID, tpl.PositionName).FirstOrCreate(&tpl).Error; err != nil {
 			return err
 		}
+		// 题目仅在模板尚无任何题目时首次导入；之后以人事管理员在界面上的增删改为准，
+		// 避免每月调整评分标准后被种子在重启时覆盖/复活（2026-12-03 改）
+		var existItemCount int64
+		if err := db.Model(&perf.TemplateItem{}).Where("template_id = ?", tpl.ID).Count(&existItemCount).Error; err != nil {
+			return err
+		}
+		if existItemCount > 0 {
+			continue
+		}
 		for ii, it := range t.Items {
 			var tierJSON string
 			if len(it.Tiers) > 0 {

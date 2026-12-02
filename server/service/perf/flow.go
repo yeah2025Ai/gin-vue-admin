@@ -772,7 +772,7 @@ func (s *PerfService) ClearTestData(operatorID, periodID uint) (map[string]int, 
 		return nil, err
 	}
 	if period.Status != 1 {
-		return nil, errors.New("仅评分中状态的周期可清除（已关周期请走删除）")
+		return nil, errors.New("仅评分中状态的周期可清除（已停止打分/已公布的周期请走删除）")
 	}
 	stats := map[string]int{"clearedScores": 0, "clearedData": 0}
 	err := global.GVA_DB.Transaction(func(tx *gorm.DB) error {

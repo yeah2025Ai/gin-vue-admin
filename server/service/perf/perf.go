@@ -1,6 +1,8 @@
 package perf
 
 import (
+	"errors"
+
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/perf"
 )
@@ -63,15 +65,58 @@ func (s *PerfService) GetTemplateDetail(id uint) (detail TemplateDetail, err err
 	return
 }
 
+// itemInScoringPeriod 该题目是否正被某个「评分中」周期的任务使用
+func itemInScoringPeriod(itemID uint) (bool, error) {
+	var cnt int64
+	err := global.GVA_DB.Model(&perf.Assignment{}).
+		Joins("JOIN perf_periods ON perf_periods.id = perf_assignments.period_id AND perf_periods.deleted_at IS NULL").
+		Where("perf_assignments.item_id = ? AND perf_periods.status = 1", itemID).
+		Count(&cnt).Error
+	return cnt > 0, err
+}
+
 func (s *PerfService) CreateTemplateItem(item *perf.TemplateItem) error {
-	return global.GVA_DB.Create(item).Error
+	if err := global.GVA_DB.Create(item).Error; err != nil {
+		return err
+	}
+	// 按评分方式补一条默认评分人规则，方便在明细里继续绑定（数据档位项不需要）
+	var evType string
+	switch item.ScoreMode {
+	case perf.ModeSelf:
+		evType = perf.EvalSelf
+	case perf.ModeDataTier:
+		evType = ""
+	default:
+		evType = perf.EvalUsers
+	}
+	if evType != "" {
+		_ = global.GVA_DB.Create(&perf.TemplateEvaluator{ItemID: item.ID, Type: evType}).Error
+	}
+	return nil
 }
 
 func (s *PerfService) UpdateTemplateItem(item *perf.TemplateItem) error {
+	used, err := itemInScoringPeriod(item.ID)
+	if err != nil {
+		return err
+	}
+	if used {
+		return errors.New("该题目正在评分中的周期里使用，改动会影响正在进行的评分；请等本期停止打分后再改")
+	}
 	return global.GVA_DB.Save(item).Error
 }
 
 func (s *PerfService) DeleteTemplateItem(id uint) error {
+	var cnt int64
+	if err := global.GVA_DB.Model(&perf.Assignment{}).Where("item_id = ?", id).Count(&cnt).Error; err != nil {
+		return err
+	}
+	if cnt > 0 {
+		return errors.New("该题目已被考核周期使用过，不能删除（会影响历史成绩与导出）；如确实不再使用，请在确认没有进行中的周期后改名停用，或新建模板")
+	}
+	if err := global.GVA_DB.Where("item_id = ?", id).Delete(&perf.TemplateEvaluator{}).Error; err != nil {
+		return err
+	}
 	return global.GVA_DB.Delete(&perf.TemplateItem{}, id).Error
 }
 

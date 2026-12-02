@@ -23,7 +23,8 @@
     <el-drawer v-model="drawerVisible" :title="detailTitle" size="62%">
       <div style="margin-bottom: 12px">
         <el-button type="primary" size="small" @click="doAutoBind">按备注自动绑定评分人</el-button>
-        <span style="margin-left: 8px; color: #909399">备注里写了姓名的（如韩总/孙总）会自动匹配同名昵称账号；也可以在每项里手动改绑</span>
+        <el-button type="success" size="small" @click="openItemForm()">新增题目</el-button>
+        <span style="margin-left: 8px; color: #909399">备注里写了姓名的（如韩总/孙总）会自动匹配同名昵称账号；也可以在每项里手动改绑。题目增删改请在下期启用评分前完成；已被周期用过的题目不能删除，评分中的题目不能修改</span>
       </div>
       <div v-if="metrics.length" style="margin-bottom: 12px">
         <el-tag v-for="m in metrics" :key="m.ID" type="success" style="margin-right: 8px">
@@ -55,16 +56,71 @@
             <el-tag v-if="scope.row.evidenceRequired" size="small" type="danger" style="margin-left: 6px">扣分须凭据</el-tag>
           </template>
         </el-table-column>
+        <el-table-column align="left" label="操作" width="120">
+          <template #default="scope">
+            <el-button type="primary" link @click="openItemForm(scope.row)">编辑</el-button>
+            <el-button type="danger" link @click="doDeleteItem(scope.row)">删除</el-button>
+          </template>
+        </el-table-column>
       </el-table>
       <div style="margin-top: 10px; color: #606266">满分合计：{{ totalScore }} 分</div>
     </el-drawer>
+
+    <el-dialog v-model="itemFormVisible" :title="itemForm.ID ? '编辑题目' : '新增题目'" width="560px">
+      <el-form :model="itemForm" label-width="96px">
+        <el-form-item label="一级指标">
+          <el-input v-model="itemForm.module" placeholder="如：岗位职责" />
+        </el-form-item>
+        <el-form-item label="二级指标">
+          <el-input v-model="itemForm.name" placeholder="题目名称" />
+        </el-form-item>
+        <el-form-item label="满分">
+          <el-input-number v-model="itemForm.maxScore" :min="0" :step="0.5" :precision="1" />
+        </el-form-item>
+        <el-form-item label="评分方式">
+          <el-select v-model="itemForm.scoreMode" style="width: 200px">
+            <el-option label="单人评分" value="single" />
+            <el-option label="多人平均" value="multi_avg" />
+            <el-option label="员工自评" value="self" />
+            <el-option label="总部核评" value="hq" />
+            <el-option label="数据档位" value="data_tier" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="itemForm.scoreMode === 'data_tier'" label="共享指标">
+          <el-select v-model="itemForm.metricId" placeholder="选择共享指标" style="width: 240px">
+            <el-option v-for="m in metrics" :key="m.ID" :label="`${m.name}（${m.unit}）`" :value="m.ID" />
+          </el-select>
+          <div style="color: #909399; font-size: 12px">档位表在「考核周期 - 修改指标」里按月维护，不在此处改</div>
+        </el-form-item>
+        <el-form-item label="评分标准">
+          <el-input v-model="itemForm.standard" type="textarea" :rows="4" placeholder="评分标准/说明原文" />
+        </el-form-item>
+        <el-form-item label="匿名评分">
+          <el-switch v-model="itemForm.anonymous" />
+        </el-form-item>
+        <el-form-item label="扣分须凭据">
+          <el-switch v-model="itemForm.evidenceRequired" />
+        </el-form-item>
+        <el-form-item label="最多评人数">
+          <el-input-number v-model="itemForm.maxEvaluators" :min="0" :step="1" />
+          <span style="margin-left: 8px; color: #909399">0 = 不限（互评类用）</span>
+        </el-form-item>
+        <el-form-item label="排序">
+          <el-input-number v-model="itemForm.sort" :min="0" :step="1" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="itemFormVisible = false">取消</el-button>
+        <el-button type="primary" @click="saveItem">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { getPerfProjects, getPerfTemplates, getPerfTemplate, getPerfMetrics, getPerfUsers, updatePerfEvaluator, autoBindPerfEvaluators } from '@/api/perf'
-import { ElMessage } from 'element-plus'
+import { getPerfProjects, getPerfTemplates, getPerfTemplate, getPerfMetrics, getPerfUsers, updatePerfEvaluator, autoBindPerfEvaluators, createPerfTemplateItem, updatePerfTemplateItem, deletePerfTemplateItem } from '@/api/perf'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 defineOptions({ name: 'PerfTemplate' })
 
@@ -102,6 +158,47 @@ const doAutoBind = async () => {
   }
 }
 const currentTemplateId = ref(null)
+
+const itemFormVisible = ref(false)
+const itemForm = ref({})
+const openItemForm = (row) => {
+  if (row && row.ID) {
+    itemForm.value = { ...row }
+  } else {
+    itemForm.value = {
+      templateId: currentTemplateId.value, module: '', name: '', maxScore: 0, standard: '',
+      scoreMode: 'single', metricId: 0, anonymous: false, evidenceRequired: false,
+      tierConfig: '', maxEvaluators: 0, sort: detailItems.value.length + 1
+    }
+  }
+  itemFormVisible.value = true
+}
+const refreshDetail = async () => {
+  if (currentTemplateId.value) await openDetail({ ID: currentTemplateId.value })
+}
+const saveItem = async () => {
+  const payload = { ...itemForm.value }
+  delete payload.evaluators
+  delete payload.CreatedAt
+  delete payload.UpdatedAt
+  delete payload.DeletedAt
+  const res = payload.ID ? await updatePerfTemplateItem(payload) : await createPerfTemplateItem(payload)
+  if (res.code === 0) {
+    ElMessage.success('已保存')
+    itemFormVisible.value = false
+    await refreshDetail()
+  }
+}
+const doDeleteItem = async (row) => {
+  try {
+    await ElMessageBox.confirm(`确认删除题目「${row.name}」？已被考核周期使用过的题目不能删除。`, '删除题目', { type: 'warning' })
+  } catch { return }
+  const res = await deletePerfTemplateItem({ id: row.ID })
+  if (res.code === 0) {
+    ElMessage.success('已删除')
+    await refreshDetail()
+  }
+}
 
 const openDetail = async (row) => {
   currentTemplateId.value = row.ID
