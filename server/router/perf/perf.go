@@ -43,6 +43,7 @@ func (r *PerfRouter) InitPerfRouter(Router *gin.RouterGroup) {
 		perfRouter.PUT("appeal", perfApi.HandleAppeal)
 		perfRouter.GET("exportPersonal", perfApi.ExportPersonal)
 		perfRouter.GET("exportSummary", perfApi.ExportSummary)
+		perfRouter.GET("exportUsers", perfApi.ExportUsers)
 		perfRouter.POST("autoBindEvaluators", perfApi.AutoBindEvaluators)
 	}
 }

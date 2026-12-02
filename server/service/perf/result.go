@@ -435,6 +435,74 @@ func (s *PerfService) ExportPersonal(evaluationID, viewerID uint) (*excelize.Fil
 	return f, fmt.Sprintf("%s-%s-考核表.xlsx", detail.Evaluation.EvaluateeName, detail.YearMonth), nil
 }
 
+// ExportUsers 一键导出全部用户名单（仅人事管理员 1001）：用户名/姓名/角色/状态/手机/邮箱
+func (s *PerfService) ExportUsers(viewerID uint) (*excelize.File, string, error) {
+	if !IsPrivilegedViewer(viewerID) {
+		return nil, "", errors.New("无权限：仅人事管理员可导出用户名单")
+	}
+	var users []system.SysUser
+	if err := global.GVA_DB.Preload("Authority").Preload("Authorities").Order("id").Find(&users).Error; err != nil {
+		return nil, "", err
+	}
+	f := excelize.NewFile()
+	sheet := "用户名单"
+	f.SetSheetName("Sheet1", sheet)
+	st, err := newPerfExportStyles(f)
+	if err != nil {
+		return nil, "", err
+	}
+	f.SetCellValue(sheet, "A1", fmt.Sprintf("系统用户名单（共 %d 人）", len(users)))
+	f.MergeCell(sheet, "A1", "G1")
+	f.SetCellStyle(sheet, "A1", "G1", st.title)
+	f.SetRowHeight(sheet, 1, 26)
+	headers := []string{"序号", "用户名", "姓名", "角色", "状态", "手机号", "邮箱"}
+	for i, h := range headers {
+		cell, _ := excelize.CoordinatesToCellName(i+1, 3)
+		f.SetCellValue(sheet, cell, h)
+	}
+	f.SetCellStyle(sheet, "A3", "G3", st.header)
+	f.SetRowHeight(sheet, 3, 20)
+	row := 4
+	for i, u := range users {
+		roles := ""
+		for _, a := range u.Authorities {
+			if roles != "" {
+				roles += "、"
+			}
+			roles += a.AuthorityName
+		}
+		if roles == "" {
+			roles = u.Authority.AuthorityName
+		}
+		status := "正常"
+		if u.Enable != 1 {
+			status = "冻结"
+		}
+		f.SetCellValue(sheet, fmt.Sprintf("A%d", row), i+1)
+		f.SetCellValue(sheet, fmt.Sprintf("B%d", row), u.Username)
+		f.SetCellValue(sheet, fmt.Sprintf("C%d", row), u.NickName)
+		f.SetCellValue(sheet, fmt.Sprintf("D%d", row), roles)
+		f.SetCellValue(sheet, fmt.Sprintf("E%d", row), status)
+		f.SetCellValue(sheet, fmt.Sprintf("F%d", row), u.Phone)
+		f.SetCellValue(sheet, fmt.Sprintf("G%d", row), u.Email)
+		f.SetCellStyle(sheet, fmt.Sprintf("A%d", row), fmt.Sprintf("A%d", row), st.center)
+		f.SetCellStyle(sheet, fmt.Sprintf("B%d", row), fmt.Sprintf("D%d", row), st.cell)
+		f.SetCellStyle(sheet, fmt.Sprintf("E%d", row), fmt.Sprintf("E%d", row), st.center)
+		f.SetCellStyle(sheet, fmt.Sprintf("F%d", row), fmt.Sprintf("G%d", row), st.cell)
+		f.SetRowHeight(sheet, row, 20)
+		row++
+	}
+	f.SetColWidth(sheet, "A", "A", 8)
+	f.SetColWidth(sheet, "B", "B", 20)
+	f.SetColWidth(sheet, "C", "C", 16)
+	f.SetColWidth(sheet, "D", "D", 24)
+	f.SetColWidth(sheet, "E", "E", 10)
+	f.SetColWidth(sheet, "F", "F", 16)
+	f.SetColWidth(sheet, "G", "G", 24)
+	perfPageSetup(f, sheet)
+	return f, fmt.Sprintf("用户名单-%s.xlsx", time.Now().Format("2006-01-02")), nil
+}
+
 func (s *PerfService) ExportSummary(periodID uint) (*excelize.File, string, error) {
 	var period perf.Period
 	if err := global.GVA_DB.First(&period, periodID).Error; err != nil {

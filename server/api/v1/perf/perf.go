@@ -467,6 +467,17 @@ func (a *PerfApi) ExportPersonal(c *gin.Context) {
 	_ = f.Write(c.Writer)
 }
 
+func (a *PerfApi) ExportUsers(c *gin.Context) {
+	f, _, err := perfService.ExportUsers(utils.GetUserID(c))
+	if err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	c.Header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+	c.Header("Content-Disposition", "attachment; filename=users.xlsx")
+	_ = f.Write(c.Writer)
+}
+
 func (a *PerfApi) ExportSummary(c *gin.Context) {
 	pid, _ := strconv.Atoi(c.Query("periodId"))
 	f, _, err := perfService.ExportSummary(uint(pid))

@@ -229,6 +229,7 @@ var perfAPIList = []struct{ Path, Method, Desc string }{
 	{"/perf/appeal", "PUT", "绩效-处理申诉"},
 	{"/perf/exportPersonal", "GET", "绩效-导出个人表"},
 	{"/perf/exportSummary", "GET", "绩效-导出汇总表"},
+	{"/perf/exportUsers", "GET", "绩效-导出用户名单"},
 }
 
 // perfZ1AuthorityID 人事管理员（Z1）角色ID：唯一能看绩效结果/匿名痕迹、能导出的角色（admin 账号自动挂此角色）

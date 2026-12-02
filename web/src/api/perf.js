@@ -35,6 +35,7 @@ export const getPerfAppeals = () => service({ url: '/perf/appeals', method: 'get
 export const handlePerfAppeal = (data) => service({ url: '/perf/appeal', method: 'put', data })
 export const exportPerfPersonal = (params) => service({ url: '/perf/exportPersonal', method: 'get', params, responseType: 'blob' })
 export const exportPerfSummary = (params) => service({ url: '/perf/exportSummary', method: 'get', params, responseType: 'blob' })
+export const exportPerfUsers = () => service({ url: '/perf/exportUsers', method: 'get', responseType: 'blob' })
 
 export const copyPerfPeriod = (data) => service({ url: '/perf/copyPeriod', method: 'post', data })
 export const deletePerfPeriod = (id) => service({ url: '/perf/period', method: 'delete', params: { id } })

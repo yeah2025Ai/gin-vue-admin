@@ -6,6 +6,7 @@
           <el-option v-for="p in projects" :key="p.ID" :label="p.name" :value="p.ID" />
         </el-select>
         <el-button type="primary" icon="plus" style="margin-left: 12px" @click="openCreate">新建考核周期</el-button>
+        <el-button type="success" icon="download" style="margin-left: 8px" @click="downloadUsers">导出用户名单</el-button>
       </div>
       <el-table :data="periods" style="width: 100%" row-key="ID">
         <el-table-column align="left" label="月份" prop="yearMonth" width="90" />
@@ -190,7 +191,7 @@ import {
   getPerfProjects, getPerfPeriods, createPerfPeriod, updatePerfPeriod,
   getPerfUsers, getPerfTemplates, getPerfParticipants, setPerfParticipants,
   expandPerfPeriod, getPerfPeriodData, savePerfPeriodData, closePerfPeriod, getPerfEvaluations,
-  publishPerfPeriod, exportPerfSummary, getPerfAppeals, handlePerfAppeal,
+  publishPerfPeriod, exportPerfSummary, exportPerfUsers, getPerfAppeals, handlePerfAppeal,
   getPerfEvaluationDetail, adjustPerfScore, createPerfAppeal, exportPerfPersonal,
   copyPerfPeriod, deletePerfPeriod, fillPerfTestData, clearPerfTestData
 } from '@/api/perf'
@@ -323,7 +324,7 @@ const appealVisible = ref(false)
 const doPublish = async () => {
   const res = await publishPerfPeriod({ periodId: currentResultPeriod.value })
   if (res.code === 0) {
-    ElMessage.success('已公布，被评人可在「我的结果」查看')
+    ElMessage.success('已公布（结果为纸质公布，请导出打印后线下发放）')
     await loadPeriods()
   }
 }
@@ -337,6 +338,17 @@ const downloadSummary = async () => {
   const a = document.createElement('a')
   a.href = url
   a.download = '考核汇总表.xlsx'
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+const downloadUsers = async () => {
+  const res = await exportPerfUsers()
+  const blob = res && res.data ? res.data : res
+  const url = URL.createObjectURL(new Blob([blob], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = '用户名单.xlsx'
   a.click()
   URL.revokeObjectURL(url)
 }
