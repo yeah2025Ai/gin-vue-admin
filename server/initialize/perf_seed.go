@@ -243,6 +243,16 @@ func syncPerfApis() error {
 			return err
 		}
 	}
+	// 把 888 的全部 casbin 策略镜像给 1001：人事管理员是管理员级角色，缺平台基础接口（如用户信息/菜单）
+	// 会导致登录与角色切换被拦（“不存在可以登陆的首页”）
+	type apiRule struct{ V1, V2 string }
+	var baseRules []apiRule
+	db.Table("casbin_rule").Select("v1, v2").Where("ptype = 'p' AND v0 = '888'").Scan(&baseRules)
+	for _, r := range baseRules {
+		if err := grant("1001", r.V1, r.V2); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -325,6 +335,26 @@ func syncPerfMenus() error {
 		}
 		if err := grantMenu(perfZ1AuthorityID, menu.ID); err != nil {
 			return err
+		}
+	}
+	// 菜单关联整体修复（自愈）：888 恢复为“全部菜单减去绩效管理两页”（与系统种子口径一致，admin 靠此操作系统菜单，
+	// 曾被清空导致角色管理/用户管理 404）；1001 授予全部菜单，保证其默认路由 dashboard 可落地、绩效菜单齐全
+	var allMenus []system.SysBaseMenu
+	if err := db.Find(&allMenus).Error; err == nil {
+		var menus888 []system.SysBaseMenu
+		for _, mm := range allMenus {
+			if mm.Name == "perfTemplate" || mm.Name == "perfPeriod" {
+				continue
+			}
+			menus888 = append(menus888, mm)
+		}
+		var auth888 system.SysAuthority
+		if err := db.Where("authority_id = ?", 888).First(&auth888).Error; err == nil {
+			_ = db.Model(&auth888).Association("SysBaseMenus").Replace(menus888)
+		}
+		var authZ1 system.SysAuthority
+		if err := db.Where("authority_id = ?", perfZ1AuthorityID).First(&authZ1).Error; err == nil {
+			_ = db.Model(&authZ1).Association("SysBaseMenus").Replace(allMenus)
 		}
 	}
 	return nil
