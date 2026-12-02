@@ -10,6 +10,8 @@ func bizModel() error {
 	db := global.GVA_DB
 	err := db.AutoMigrate(
 		perf.Project{},
+		perf.Metric{},
+		perf.PeriodData{},
 		perf.Period{},
 		perf.Template{},
 		perf.TemplateItem{},
