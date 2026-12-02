@@ -383,13 +383,13 @@ func syncPerfMenus() error {
 
 // perfRosterUsers 人员花名册（用户 2026-12-02 提供）：真实人员账号，密码统一 123456。
 // 孙总/韩总沿用既有 sunzong/hanzong 账号（已绑定为总部双评 A2/B3），不在此重复注册。
-// 齐宪杰为人事（Z1 本人），主角色人事管理员 1001；其余人员主角色 HX(1122)。
+// 齐宪杰只用 HX 角色（要参与办公楼新岗位「人事专员」的评分）；人事管理员(1001)仍由既有 z1renshi 账号担任。
 var perfRosterUsers = []struct {
 	Username, Nick string
 	Authority      uint
 }{
 	{"liuzong", "刘总", 1122}, {"aone", "Aone", 1122}, {"zhouwenjie", "周文杰", 1122},
-	{"qixianjie", "齐宪杰", 1001}, {"xianghao", "向浩", 1122},
+	{"qixianjie", "齐宪杰", 1122}, {"xianghao", "向浩", 1122},
 	{"caoquanwei", "曹全伟", 1122}, {"zhangrongyang", "张荣扬", 1122}, {"chenchaogen", "陈朝根", 1122},
 	{"penghuahu", "彭化虎", 1122}, {"xulingxue", "许令学", 1122}, {"xumingdong", "徐明东", 1122},
 	{"yuandehong", "袁德红", 1122}, {"weiyongfeng", "魏永峰", 1122}, {"suwenyuan", "苏文元", 1122}, {"chenyao", "陈瑶", 1122},
@@ -405,6 +405,8 @@ var perfOldTestUsernames = []string{
 	"hx_xmjl", "hx_kz", "hx_pbkj", "hx_bpg", "hx_jxgl", "hx_jxg", "hx_kgy", "hx_scx",
 	"glc_xmjl", "glc_kz", "glc_pbkj", "glc_jxgl", "glc_scx",
 	"ccb_zz", "ccb_bsg", "ccb_syszr", "ccb_qxg", "ccb_dg", "ccb_scx", "ccb_pbkj",
+	// 早期测试账号（用户 2026-12-02 指示删除；z1renshi 保留，不在此列）
+	"kuangzhang", "yuangongjia", "yuangongyi", "a303176530",
 }
 
 // syncPerfRoster 启动时：注册花名册真实账号（幂等，已存在不覆盖），并删除上一批岗位测试账号
@@ -424,6 +426,11 @@ func syncPerfRoster() error {
 		}
 		if err := db.Where("username = ?", ru.Username).FirstOrCreate(&user).Error; err != nil {
 			return err
+		}
+		if ru.Authority != perfZ1AuthorityID {
+			// 纠正早期误授：非人事管理员的花名册账号不得持有 1001（如齐宪杰曾误挂）
+			db.Exec("DELETE FROM sys_user_authority WHERE sys_user_id = ? AND sys_authority_authority_id = ?", user.ID, perfZ1AuthorityID)
+			db.Model(&system.SysUser{}).Where("id = ? AND authority_id = ?", user.ID, perfZ1AuthorityID).Update("authority_id", ru.Authority)
 		}
 		for _, authID := range []uint{ru.Authority, 1122} {
 			var cnt int64
