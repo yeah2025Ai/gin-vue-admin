@@ -164,7 +164,7 @@ func seedPerf() error {
 	return nil
 }
 
-// perfAPIList 绩效模块接口清单（同步到 sys_apis 并授权给超级管理员 888）
+// perfAPIList 绩效模块接口清单（同步到 sys_apis 并授权给人事管理员 1001）
 var perfAPIList = []struct{ Path, Method, Desc string }{
 	{"/perf/projects", "GET", "绩效-项目列表"},
 	{"/perf/project", "POST", "绩效-新建项目"},
@@ -200,21 +200,36 @@ var perfAPIList = []struct{ Path, Method, Desc string }{
 	{"/perf/exportSummary", "GET", "绩效-导出汇总表"},
 }
 
-// perfZ1AuthorityID 人事管理员（Z1）角色ID：与超级管理员一起，是仅有的两个能看匿名评分痕迹的角色
+// perfZ1AuthorityID 人事管理员（Z1）角色ID：唯一能看绩效结果/匿名痕迹、能导出的角色（admin 账号自动挂此角色）
 const perfZ1AuthorityID = 1001
 
-// syncPerfApis 把绩效接口写入 sys_apis 并给超级管理员(888)与人事管理员(1001)加 casbin 策略（幂等）
+// syncPerfApis 把绩效接口写入 sys_apis 并授权（幂等，含历史错误授权的清理）
+// 权限模型（2026-12-02 用户确认）：本部署 888=普通用户（全体员工）、1001=人事管理员 Z1。
+// 全部绩效接口只授 1001；普通用户(888)与子角色(8881)只授交分接口；admin 账号在菜单同步时自动挂 1001 角色。
 func syncPerfApis() error {
 	db := global.GVA_DB
-	// 普通用户(8888)只授予评分动作接口（我的待评/提交评分），保证全员能交分但看不到管理接口
 	taskAPIs := []struct{ Path, Method string }{{"/perf/myAssignments", "GET"}, {"/perf/score", "POST"}}
-	for _, a := range taskAPIs {
+	// 清理：删除不存在的 8888 角色的全部绩效授权
+	if err := db.Exec("DELETE FROM casbin_rule WHERE ptype = 'p' AND v0 = '8888' AND v1 LIKE '/perf/%'").Error; err != nil {
+		return err
+	}
+	// 清理：普通用户(888)只保留交分接口，其余绩效授权全部收回
+	if err := db.Exec("DELETE FROM casbin_rule WHERE ptype = 'p' AND v0 = '888' AND v1 LIKE '/perf/%' AND NOT ((v1 = '/perf/myAssignments' AND v2 = 'GET') OR (v1 = '/perf/score' AND v2 = 'POST'))").Error; err != nil {
+		return err
+	}
+	grant := func(roleID, path, method string) error {
 		var cnt int64
-		db.Table("casbin_rule").Where("ptype = ? AND v0 = ? AND v1 = ? AND v2 = ?", "p", "8888", a.Path, a.Method).Count(&cnt)
+		db.Table("casbin_rule").Where("ptype = ? AND v0 = ? AND v1 = ? AND v2 = ?", "p", roleID, path, method).Count(&cnt)
 		if cnt == 0 {
-			if err := db.Table("casbin_rule").Create(map[string]interface{}{
-				"ptype": "p", "v0": "8888", "v1": a.Path, "v2": a.Method,
-			}).Error; err != nil {
+			return db.Table("casbin_rule").Create(map[string]interface{}{
+				"ptype": "p", "v0": roleID, "v1": path, "v2": method,
+			}).Error
+		}
+		return nil
+	}
+	for _, a := range taskAPIs {
+		for _, role := range []string{"888", "8881"} {
+			if err := grant(role, a.Path, a.Method); err != nil {
 				return err
 			}
 		}
@@ -224,19 +239,14 @@ func syncPerfApis() error {
 		if err := db.Where("path = ? AND method = ?", a.Path, a.Method).FirstOrCreate(&api).Error; err != nil {
 			return err
 		}
-		rule := map[string]interface{}{"ptype": "p", "v0": "888", "v1": a.Path, "v2": a.Method}
-		var cnt int64
-		db.Table("casbin_rule").Where("ptype = ? AND v0 = ? AND v1 = ? AND v2 = ?", "p", "888", a.Path, a.Method).Count(&cnt)
-		if cnt == 0 {
-			if err := db.Table("casbin_rule").Create(rule).Error; err != nil {
-				return err
-			}
+		if err := grant("1001", a.Path, a.Method); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// syncPerfMenus 注册绩效前端菜单并授权给超级管理员与人事管理员（幂等）；同时确保人事管理员角色存在
+// syncPerfMenus 注册绩效前端菜单并授权（幂等，含清理）；同时确保人事管理员角色存在，并把 admin 账号挂到该角色
 func syncPerfMenus() error {
 	db := global.GVA_DB
 	zero := uint(0)
@@ -244,40 +254,56 @@ func syncPerfMenus() error {
 	if err := db.Where("authority_id = ?", perfZ1AuthorityID).FirstOrCreate(&z1).Error; err != nil {
 		return err
 	}
+	// admin 账号（ID 1）自动挂人事管理员角色，保证系统所有者不被锁在绩效模块外
+	var linkCnt int64
+	db.Table("sys_user_authority").Where("sys_user_id = ? AND sys_authority_authority_id = ?", 1, perfZ1AuthorityID).Count(&linkCnt)
+	if linkCnt == 0 {
+		if err := db.Table("sys_user_authority").Create(map[string]interface{}{
+			"sys_user_id": 1, "sys_authority_authority_id": perfZ1AuthorityID,
+		}).Error; err != nil {
+			return err
+		}
+	}
 	menus := []system.SysBaseMenu{
 		{Path: "perfTemplate", Name: "perfTemplate", Component: "view/perf/template.vue", Sort: 90, Meta: system.Meta{Title: "绩效模板", Icon: "document"}},
 		{Path: "perfPeriod", Name: "perfPeriod", Component: "view/perf/period.vue", Sort: 91, Meta: system.Meta{Title: "考核周期", Icon: "calendar"}},
 		{Path: "perfMyTasks", Name: "perfMyTasks", Component: "view/perf/myTasks.vue", Sort: 92, Meta: system.Meta{Title: "我的待评", Icon: "edit-pen"}},
+	}
+	grantMenu := func(roleID, menuID uint) error {
+		var cnt int64
+		db.Table("sys_authority_menus").Where("sys_authority_authority_id = ? AND sys_base_menu_id = ?", roleID, menuID).Count(&cnt)
+		if cnt == 0 {
+			return db.Table("sys_authority_menus").Create(map[string]interface{}{
+				"sys_authority_authority_id": roleID,
+				"sys_base_menu_id":           menuID,
+			}).Error
+		}
+		return nil
 	}
 	for _, m := range menus {
 		menu := m
 		if err := db.Where("name = ?", menu.Name).FirstOrCreate(&menu).Error; err != nil {
 			return err
 		}
-		if menu.Name == "perfMyTasks" {
-			// 我的待评菜单同时授予普通用户(8888)，全员可见
-			var cnt int64
-			db.Table("sys_authority_menus").Where("sys_authority_authority_id = ? AND sys_base_menu_id = ?", 8888, menu.ID).Count(&cnt)
-			if cnt == 0 {
-				if err := db.Table("sys_authority_menus").Create(map[string]interface{}{
-					"sys_authority_authority_id": 8888,
-					"sys_base_menu_id":           menu.ID,
-				}).Error; err != nil {
-					return err
-				}
-			}
+		// 清理幻影角色 8888 的菜单授权
+		if err := db.Exec("DELETE FROM sys_authority_menus WHERE sys_authority_authority_id = 8888 AND sys_base_menu_id = ?", menu.ID).Error; err != nil {
+			return err
 		}
-		for _, roleID := range []uint{888, perfZ1AuthorityID} {
-			var cnt int64
-			db.Table("sys_authority_menus").Where("sys_authority_authority_id = ? AND sys_base_menu_id = ?", roleID, menu.ID).Count(&cnt)
-			if cnt == 0 {
-				if err := db.Table("sys_authority_menus").Create(map[string]interface{}{
-					"sys_authority_authority_id": roleID,
-					"sys_base_menu_id":           menu.ID,
-				}).Error; err != nil {
+		if menu.Name == "perfMyTasks" {
+			// 我的待评：全体员工（普通用户 888 / 子角色 8881）+ 人事管理员
+			for _, roleID := range []uint{888, 8881, perfZ1AuthorityID} {
+				if err := grantMenu(roleID, menu.ID); err != nil {
 					return err
 				}
 			}
+			continue
+		}
+		// 管理菜单（模板/周期）：仅人事管理员；收回普通用户(888)的历史误授
+		if err := db.Exec("DELETE FROM sys_authority_menus WHERE sys_authority_authority_id = 888 AND sys_base_menu_id = ?", menu.ID).Error; err != nil {
+			return err
+		}
+		if err := grantMenu(perfZ1AuthorityID, menu.ID); err != nil {
+			return err
 		}
 	}
 	return nil

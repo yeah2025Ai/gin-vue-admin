@@ -12,17 +12,17 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
-// IsPrivilegedViewer 判断查看者是否为超级管理员(888)或人事管理员 Z1(1001)：仅这两个角色可看匿名评分痕迹
+// IsPrivilegedViewer 判断查看者是否为人事管理员 Z1(1001)：本部署 888 是普通用户，只有 1001 可看结果与匿名评分痕迹（admin 账号自动挂 1001）
 func IsPrivilegedViewer(userID uint) bool {
 	var u system.SysUser
 	if err := global.GVA_DB.Select("authority_id").First(&u, userID).Error; err != nil {
 		return false
 	}
-	if u.AuthorityId == 888 || u.AuthorityId == perfZ1AuthorityIDConst {
+	if u.AuthorityId == perfZ1AuthorityIDConst {
 		return true
 	}
 	var cnt int64
-	global.GVA_DB.Table("sys_user_authority").Where("sys_user_id = ? AND sys_authority_authority_id IN ?", userID, []uint{888, perfZ1AuthorityIDConst}).Count(&cnt)
+	global.GVA_DB.Table("sys_user_authority").Where("sys_user_id = ? AND sys_authority_authority_id = ?", userID, perfZ1AuthorityIDConst).Count(&cnt)
 	return cnt > 0
 }
 
