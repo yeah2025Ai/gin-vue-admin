@@ -1,0 +1,508 @@
+package perf
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"time"
+
+	"github.com/flipped-aurora/gin-vue-admin/server/global"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/perf"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
+	"gorm.io/gorm"
+)
+
+// ---------- 基础查询 ----------
+
+func (s *PerfService) GetUsers() (list []system.SysUser, err error) {
+	err = global.GVA_DB.Select("id, username, nick_name, authority_id, enable").Order("id").Find(&list).Error
+	return
+}
+
+func userNameMap() map[uint]string {
+	m := map[uint]string{}
+	var users []system.SysUser
+	global.GVA_DB.Select("id, nick_name, username").Find(&users)
+	for _, u := range users {
+		name := u.NickName
+		if name == "" {
+			name = u.Username
+		}
+		m[u.ID] = name
+	}
+	return m
+}
+
+func parseRefIDs(s string) []uint {
+	var ids []uint
+	if s == "" {
+		return ids
+	}
+	_ = json.Unmarshal([]byte(s), &ids)
+	return ids
+}
+
+func usersByRoles(roleIDs []uint) []uint {
+	if len(roleIDs) == 0 {
+		return nil
+	}
+	seen := map[uint]bool{}
+	var out []uint
+	var a []uint
+	global.GVA_DB.Table("sys_users").Where("authority_id IN ?", roleIDs).Pluck("id", &a)
+	var b []uint
+	global.GVA_DB.Table("sys_user_authority").Where("sys_authority_authority_id IN ?", roleIDs).Pluck("sys_user_id", &b)
+	for _, id := range append(a, b...) {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// ---------- 参评名单 ----------
+
+type ParticipantView struct {
+	perf.PeriodParticipant
+	UserName     string `json:"userName"`
+	TemplateName string `json:"templateName"`
+}
+
+func (s *PerfService) GetParticipants(periodID uint) (list []ParticipantView, err error) {
+	var parts []perf.PeriodParticipant
+	if err = global.GVA_DB.Where("period_id = ?", periodID).Find(&parts).Error; err != nil {
+		return
+	}
+	names := userNameMap()
+	tplNames := map[uint]string{}
+	var tpls []perf.Template
+	global.GVA_DB.Find(&tpls)
+	for _, t := range tpls {
+		tplNames[t.ID] = t.PositionName
+	}
+	for _, p := range parts {
+		list = append(list, ParticipantView{PeriodParticipant: p, UserName: names[p.UserID], TemplateName: tplNames[p.TemplateID]})
+	}
+	return
+}
+
+func (s *PerfService) SetParticipants(periodID uint, parts []perf.PeriodParticipant) error {
+	var period perf.Period
+	if err := global.GVA_DB.First(&period, periodID).Error; err != nil {
+		return err
+	}
+	var evalCount int64
+	global.GVA_DB.Model(&perf.Evaluation{}).Where("period_id = ?", periodID).Count(&evalCount)
+	if evalCount > 0 {
+		return errors.New("该周期已展开任务，不能再修改参评名单")
+	}
+	return global.GVA_DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("period_id = ?", periodID).Delete(&perf.PeriodParticipant{}).Error; err != nil {
+			return err
+		}
+		for i := range parts {
+			parts[i].ID = 0
+			parts[i].PeriodID = periodID
+			parts[i].ProjectID = period.ProjectID
+			if err := tx.Create(&parts[i]).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// ---------- 任务展开 ----------
+
+func (s *PerfService) ExpandPeriod(periodID uint) (map[string]int, error) {
+	var period perf.Period
+	if err := global.GVA_DB.First(&period, periodID).Error; err != nil {
+		return nil, err
+	}
+	if period.Status != 0 && period.Status != 1 {
+		return nil, errors.New("该周期状态不允许展开任务")
+	}
+	var evalCount int64
+	global.GVA_DB.Model(&perf.Evaluation{}).Where("period_id = ?", periodID).Count(&evalCount)
+	if evalCount > 0 {
+		return nil, errors.New("该周期已展开过任务")
+	}
+	var parts []perf.PeriodParticipant
+	if err := global.GVA_DB.Where("period_id = ?", periodID).Find(&parts).Error; err != nil {
+		return nil, err
+	}
+	if len(parts) == 0 {
+		return nil, errors.New("尚未设置参评名单")
+	}
+	var allUserIDs []uint
+	for _, p := range parts {
+		allUserIDs = append(allUserIDs, p.UserID)
+	}
+	stats := map[string]int{"evaluations": 0, "assignments": 0}
+	err := global.GVA_DB.Transaction(func(tx *gorm.DB) error {
+		for _, part := range parts {
+			eval := perf.Evaluation{PeriodID: periodID, TemplateID: part.TemplateID, UserID: part.UserID}
+			if err := tx.Create(&eval).Error; err != nil {
+				return err
+			}
+			stats["evaluations"]++
+			var items []perf.TemplateItem
+			if err := tx.Where("template_id = ?", part.TemplateID).Order("sort").Find(&items).Error; err != nil {
+				return err
+			}
+			for _, item := range items {
+				if item.ScoreMode == perf.ModeDataTier {
+					continue // 数据项不建任务，分由周期数据提供
+				}
+				var evs []perf.TemplateEvaluator
+				tx.Where("item_id = ?", item.ID).Find(&evs)
+				seen := map[uint]bool{}
+				var evaluatorIDs []uint
+				add := func(id uint) {
+					if id > 0 && !seen[id] {
+						seen[id] = true
+						evaluatorIDs = append(evaluatorIDs, id)
+					}
+				}
+				for _, ev := range evs {
+					switch ev.Type {
+					case perf.EvalSelf:
+						add(part.UserID)
+					case perf.EvalUsers, perf.EvalCrossUsers:
+						for _, id := range parseRefIDs(ev.RefIDs) {
+							add(id)
+						}
+					case perf.EvalRole, perf.EvalSuperiorRole:
+						for _, id := range usersByRoles(parseRefIDs(ev.RefIDs)) {
+							add(id)
+						}
+					case perf.EvalProjectAll:
+						for _, uid := range allUserIDs {
+							if uid != part.UserID {
+								add(uid)
+							}
+						}
+					}
+				}
+				if item.MaxEvaluators > 0 && len(evaluatorIDs) > item.MaxEvaluators {
+					evaluatorIDs = evaluatorIDs[:item.MaxEvaluators]
+				}
+				for _, eid := range evaluatorIDs {
+					as := perf.Assignment{PeriodID: periodID, EvaluationID: eval.ID, ItemID: item.ID, EvaluatorID: eid, Status: 0}
+					if err := tx.Create(&as).Error; err != nil {
+						return err
+					}
+					stats["assignments"]++
+				}
+			}
+		}
+		return tx.Model(&perf.Period{}).Where("id = ?", periodID).Update("status", 1).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return stats, nil
+}
+
+// ---------- 我的评分任务 ----------
+
+type AssignmentView struct {
+	perf.Assignment
+	EvaluateeName    string   `json:"evaluateeName"`
+	PeriodName       string   `json:"periodName"`
+	Module           string   `json:"module"`
+	ItemName         string   `json:"itemName"`
+	MaxScore         float64  `json:"maxScore"`
+	Standard         string   `json:"standard"`
+	Anonymous        bool     `json:"anonymous"`
+	EvidenceRequired bool     `json:"evidenceRequired"`
+	MyScore          *float64 `json:"myScore"`
+	MyComment        string   `json:"myComment"`
+}
+
+func (s *PerfService) GetMyAssignments(userID uint) (list []AssignmentView, err error) {
+	var asgs []perf.Assignment
+	if err = global.GVA_DB.Where("evaluator_id = ?", userID).Order("status, id").Find(&asgs).Error; err != nil {
+		return
+	}
+	names := userNameMap()
+	for _, a := range asgs {
+		v := AssignmentView{Assignment: a}
+		var eval perf.Evaluation
+		if global.GVA_DB.First(&eval, a.EvaluationID).Error == nil {
+			v.EvaluateeName = names[eval.UserID]
+		}
+		var item perf.TemplateItem
+		if global.GVA_DB.First(&item, a.ItemID).Error == nil {
+			v.Module, v.ItemName, v.MaxScore, v.Standard = item.Module, item.Name, item.MaxScore, item.Standard
+			v.Anonymous, v.EvidenceRequired = item.Anonymous, item.EvidenceRequired
+		}
+		var period perf.Period
+		if global.GVA_DB.First(&period, a.PeriodID).Error == nil {
+			v.PeriodName = period.Name
+		}
+		if a.Status == 1 {
+			var sc perf.Score
+			if global.GVA_DB.Where("assignment_id = ?", a.ID).First(&sc).Error == nil {
+				v.MyScore = &sc.Score
+				v.MyComment = sc.Comment
+			}
+		}
+		list = append(list, v)
+	}
+	return
+}
+
+// ---------- 提交评分 ----------
+
+func (s *PerfService) SubmitScore(userID, assignmentID uint, scoreVal float64, comment string) error {
+	var a perf.Assignment
+	if err := global.GVA_DB.First(&a, assignmentID).Error; err != nil {
+		return err
+	}
+	if a.EvaluatorID != userID {
+		return errors.New("这不是你的评分任务")
+	}
+	var period perf.Period
+	if err := global.GVA_DB.First(&period, a.PeriodID).Error; err != nil {
+		return err
+	}
+	if period.Status != 1 {
+		return errors.New("该周期不在评分中状态")
+	}
+	var item perf.TemplateItem
+	if err := global.GVA_DB.First(&item, a.ItemID).Error; err != nil {
+		return err
+	}
+	if math.Abs(scoreVal*2-math.Round(scoreVal*2)) > 1e-9 {
+		return errors.New("评分步进为 0.5，请按 0.5 的整数倍打分")
+	}
+	if item.MaxScore > 0 {
+		if scoreVal < 0 || scoreVal > item.MaxScore {
+			return fmt.Errorf("分数须在 0 ~ %v 之间", item.MaxScore)
+		}
+	} else {
+		if scoreVal > 0 || scoreVal < -50 {
+			return errors.New("扣分项分数须为 0 或负数")
+		}
+	}
+	if item.EvidenceRequired && scoreVal < item.MaxScore && comment == "" {
+		return errors.New("该项扣分必须填写事实凭据")
+	}
+	now := time.Now()
+	return global.GVA_DB.Transaction(func(tx *gorm.DB) error {
+		var sc perf.Score
+		err := tx.Where("assignment_id = ?", a.ID).First(&sc).Error
+		if err == gorm.ErrRecordNotFound {
+			sc = perf.Score{AssignmentID: a.ID, EvaluatorID: userID, Score: scoreVal, Comment: comment}
+			if err := tx.Create(&sc).Error; err != nil {
+				return err
+			}
+		} else if err != nil {
+			return err
+		} else {
+			if err := tx.Model(&sc).Updates(map[string]interface{}{"score": scoreVal, "comment": comment}).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Model(&perf.Assignment{}).Where("id = ?", a.ID).Updates(map[string]interface{}{"status": 1, "submitted_at": now}).Error
+	})
+}
+
+// ---------- 周期数据（共享指标） ----------
+
+type Tier struct {
+	Min   float64  `json:"min"`
+	Max   *float64 `json:"max"`
+	Score float64  `json:"score"`
+}
+
+func CalcTierScore(tiersJSON string, actual float64) float64 {
+	var tiers []Tier
+	if err := json.Unmarshal([]byte(tiersJSON), &tiers); err != nil {
+		return 0
+	}
+	for _, t := range tiers {
+		if actual >= t.Min && (t.Max == nil || actual < *t.Max) {
+			return t.Score
+		}
+	}
+	return 0
+}
+
+type PeriodDataView struct {
+	Metric       perf.Metric   `json:"metric"`
+	Data         *perf.PeriodData `json:"data"`
+	EffectiveTiers string      `json:"effectiveTiers"`
+}
+
+func (s *PerfService) GetPeriodData(periodID uint) (list []PeriodDataView, err error) {
+	var period perf.Period
+	if err = global.GVA_DB.First(&period, periodID).Error; err != nil {
+		return
+	}
+	var metrics []perf.Metric
+	if err = global.GVA_DB.Where("project_id = ?", period.ProjectID).Order("sort").Find(&metrics).Error; err != nil {
+		return
+	}
+	for _, m := range metrics {
+		v := PeriodDataView{Metric: m, EffectiveTiers: m.DefaultTiers}
+		var d perf.PeriodData
+		if global.GVA_DB.Where("period_id = ? AND metric_id = ?", periodID, m.ID).First(&d).Error == nil {
+			dd := d
+			v.Data = &dd
+			if d.Tiers != "" {
+				v.EffectiveTiers = d.Tiers
+			}
+		}
+		list = append(list, v)
+	}
+	return
+}
+
+func trimNum(f float64) string {
+	if f == math.Trunc(f) {
+		return fmt.Sprintf("%d", int64(f))
+	}
+	return fmt.Sprintf("%v", f)
+}
+
+func (s *PerfService) SavePeriodData(userID, periodID, metricID uint, actual float64, tiersJSON, remark string) (perf.PeriodData, error) {
+	var metric perf.Metric
+	if err := global.GVA_DB.First(&metric, metricID).Error; err != nil {
+		return perf.PeriodData{}, err
+	}
+	tiers := tiersJSON
+	if tiers == "" {
+		tiers = metric.DefaultTiers
+	}
+	score := CalcTierScore(tiers, actual)
+	if remark == "" {
+		remark = fmt.Sprintf("实际值 %s%s，按当月档位得 %s 分", trimNum(actual), metric.Unit, trimNum(score))
+	}
+	var d perf.PeriodData
+	err := global.GVA_DB.Where("period_id = ? AND metric_id = ?", periodID, metricID).First(&d).Error
+	if err == gorm.ErrRecordNotFound {
+		d = perf.PeriodData{PeriodID: periodID, MetricID: metricID, Tiers: tiers, ActualValue: actual, Score: score, Remark: remark, EnteredBy: userID}
+		return d, global.GVA_DB.Create(&d).Error
+	}
+	if err != nil {
+		return perf.PeriodData{}, err
+	}
+	d.Tiers, d.ActualValue, d.Score, d.Remark, d.EnteredBy = tiers, actual, score, remark, userID
+	return d, global.GVA_DB.Save(&d).Error
+}
+
+// ---------- 关周期与汇总 ----------
+
+type PendingView struct {
+	EvaluatorName string `json:"evaluatorName"`
+	EvaluateeName string `json:"evaluateeName"`
+	ItemName      string `json:"itemName"`
+}
+
+func GradeOf(total float64) (string, float64) {
+	switch {
+	case total >= 90:
+		return "优秀", 1.4
+	case total >= 80:
+		return "良好", 1.3
+	case total >= 70:
+		return "合格", 1.2
+	case total >= 60:
+		return "待改进", 1.0
+	default:
+		return "不合格", 0.8
+	}
+}
+
+func (s *PerfService) ClosePeriod(periodID uint) (pending []PendingView, err error) {
+	var period perf.Period
+	if err = global.GVA_DB.First(&period, periodID).Error; err != nil {
+		return
+	}
+	var asgs []perf.Assignment
+	global.GVA_DB.Where("period_id = ? AND status = 0", periodID).Find(&asgs)
+	if len(asgs) > 0 {
+		names := userNameMap()
+		for _, a := range asgs {
+			var eval perf.Evaluation
+			global.GVA_DB.First(&eval, a.EvaluationID)
+			var item perf.TemplateItem
+			global.GVA_DB.First(&item, a.ItemID)
+			pending = append(pending, PendingView{EvaluatorName: names[a.EvaluatorID], EvaluateeName: names[eval.UserID], ItemName: item.Name})
+		}
+		return pending, nil
+	}
+	// 数据项齐全性：项目每个共享指标都应有当月数据
+	var evals []perf.Evaluation
+	if err = global.GVA_DB.Where("period_id = ?", periodID).Find(&evals).Error; err != nil {
+		return
+	}
+	err = global.GVA_DB.Transaction(func(tx *gorm.DB) error {
+		for _, eval := range evals {
+			var items []perf.TemplateItem
+			if err := tx.Where("template_id = ?", eval.TemplateID).Find(&items).Error; err != nil {
+				return err
+			}
+			total := 0.0
+			for _, item := range items {
+				if item.ScoreMode == perf.ModeDataTier {
+					var d perf.PeriodData
+					if tx.Where("period_id = ? AND metric_id = ?", periodID, item.MetricID).First(&d).Error == nil {
+						total += d.Score
+					}
+					continue
+				}
+				var scores []perf.Score
+				tx.Table("perf_scores").Joins("JOIN perf_assignments ON perf_assignments.id = perf_scores.assignment_id").
+					Where("perf_assignments.evaluation_id = ? AND perf_assignments.item_id = ?", eval.ID, item.ID).Find(&scores)
+				if len(scores) == 0 {
+					continue
+				}
+				sum := 0.0
+				for _, sc := range scores {
+					sum += sc.Score
+				}
+				total += sum / float64(len(scores))
+			}
+			total = math.Round(total*10) / 10
+			grade, coef := GradeOf(total)
+			if err := tx.Model(&perf.Evaluation{}).Where("id = ?", eval.ID).Updates(map[string]interface{}{
+				"total_score": total, "grade": grade, "coefficient": coef,
+			}).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Model(&perf.Period{}).Where("id = ?", periodID).Update("status", 2).Error
+	})
+	return nil, err
+}
+
+// ---------- 周期结果列表 ----------
+
+type EvaluationView struct {
+	perf.Evaluation
+	EvaluateeName string `json:"evaluateeName"`
+	TemplateName  string `json:"templateName"`
+}
+
+func (s *PerfService) GetEvaluations(periodID uint) (list []EvaluationView, err error) {
+	var evals []perf.Evaluation
+	if err = global.GVA_DB.Where("period_id = ?", periodID).Order("total_score desc").Find(&evals).Error; err != nil {
+		return
+	}
+	names := userNameMap()
+	tplNames := map[uint]string{}
+	var tpls []perf.Template
+	global.GVA_DB.Find(&tpls)
+	for _, t := range tpls {
+		tplNames[t.ID] = t.PositionName
+	}
+	for _, e := range evals {
+		list = append(list, EvaluationView{Evaluation: e, EvaluateeName: names[e.UserID], TemplateName: tplNames[e.TemplateID]})
+	}
+	return
+}

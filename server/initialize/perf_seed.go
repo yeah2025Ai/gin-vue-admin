@@ -178,6 +178,16 @@ var perfAPIList = []struct{ Path, Method, Desc string }{
 	{"/perf/periods", "GET", "绩效-周期列表"},
 	{"/perf/period", "POST", "绩效-新建周期"},
 	{"/perf/period", "PUT", "绩效-更新周期"},
+	{"/perf/users", "GET", "绩效-用户列表"},
+	{"/perf/participants", "GET", "绩效-参评名单"},
+	{"/perf/participants", "POST", "绩效-设置参评名单"},
+	{"/perf/expand", "POST", "绩效-展开评分任务"},
+	{"/perf/myAssignments", "GET", "绩效-我的待评"},
+	{"/perf/score", "POST", "绩效-提交评分"},
+	{"/perf/periodData", "GET", "绩效-周期数据"},
+	{"/perf/periodData", "POST", "绩效-录入周期数据"},
+	{"/perf/closePeriod", "POST", "绩效-关周期汇总"},
+	{"/perf/evaluations", "GET", "绩效-周期结果"},
 }
 
 // syncPerfApis 把绩效接口写入 sys_apis 并给超级管理员角色(888)加 casbin 策略（幂等）

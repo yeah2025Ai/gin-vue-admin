@@ -65,6 +65,17 @@ type Period struct {
 
 func (Period) TableName() string { return "perf_periods" }
 
+// PeriodParticipant 周期参评名单（Z1 勾选当月参评账号并绑定岗位模板，展开任务的数据来源）
+type PeriodParticipant struct {
+	global.GVA_MODEL
+	PeriodID   uint `json:"periodId" gorm:"comment:考核期ID;index;uniqueIndex:idx_perf_participant"`
+	ProjectID  uint `json:"projectId" gorm:"comment:项目ID;index"`
+	UserID     uint `json:"userId" gorm:"comment:被评人用户ID;uniqueIndex:idx_perf_participant"`
+	TemplateID uint `json:"templateId" gorm:"comment:岗位模板ID"`
+}
+
+func (PeriodParticipant) TableName() string { return "perf_period_participants" }
+
 // Template 岗位模板（项目 × 岗位）
 type Template struct {
 	global.GVA_MODEL

@@ -6,6 +6,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/common/response"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/perf"
+	"github.com/flipped-aurora/gin-vue-admin/server/utils"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 )
@@ -147,4 +148,156 @@ func (a *PerfApi) UpdatePeriod(c *gin.Context) {
 		return
 	}
 	response.OkWithData(p, c)
+}
+
+func (a *PerfApi) GetUsers(c *gin.Context) {
+	list, err := perfService.GetUsers()
+	if err != nil {
+		response.FailWithMessage("获取失败", c)
+		return
+	}
+	type userOpt struct {
+		ID       uint   `json:"ID"`
+		Username string `json:"username"`
+		NickName string `json:"nickName"`
+	}
+	out := make([]userOpt, 0, len(list))
+	for _, u := range list {
+		out = append(out, userOpt{ID: u.ID, Username: u.Username, NickName: u.NickName})
+	}
+	response.OkWithData(out, c)
+}
+
+func (a *PerfApi) GetParticipants(c *gin.Context) {
+	pid, _ := strconv.Atoi(c.Query("periodId"))
+	list, err := perfService.GetParticipants(uint(pid))
+	if err != nil {
+		response.FailWithMessage("获取失败", c)
+		return
+	}
+	response.OkWithData(list, c)
+}
+
+type setParticipantsReq struct {
+	PeriodID     uint                    `json:"periodId"`
+	Participants []perf.PeriodParticipant `json:"participants"`
+}
+
+func (a *PerfApi) SetParticipants(c *gin.Context) {
+	var req setParticipantsReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	if err := perfService.SetParticipants(req.PeriodID, req.Participants); err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	response.OkWithMessage("保存成功", c)
+}
+
+type periodIDReq struct {
+	PeriodID uint `json:"periodId"`
+}
+
+func (a *PerfApi) ExpandPeriod(c *gin.Context) {
+	var req periodIDReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	stats, err := perfService.ExpandPeriod(req.PeriodID)
+	if err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	response.OkWithData(stats, c)
+}
+
+func (a *PerfApi) GetMyAssignments(c *gin.Context) {
+	list, err := perfService.GetMyAssignments(utils.GetUserID(c))
+	if err != nil {
+		response.FailWithMessage("获取失败", c)
+		return
+	}
+	response.OkWithData(list, c)
+}
+
+type submitScoreReq struct {
+	AssignmentID uint    `json:"assignmentId"`
+	Score        float64 `json:"score"`
+	Comment      string  `json:"comment"`
+}
+
+func (a *PerfApi) SubmitScore(c *gin.Context) {
+	var req submitScoreReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	if err := perfService.SubmitScore(utils.GetUserID(c), req.AssignmentID, req.Score, req.Comment); err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	response.OkWithMessage("提交成功", c)
+}
+
+func (a *PerfApi) GetPeriodData(c *gin.Context) {
+	pid, _ := strconv.Atoi(c.Query("periodId"))
+	list, err := perfService.GetPeriodData(uint(pid))
+	if err != nil {
+		response.FailWithMessage("获取失败", c)
+		return
+	}
+	response.OkWithData(list, c)
+}
+
+type savePeriodDataReq struct {
+	PeriodID    uint    `json:"periodId"`
+	MetricID    uint    `json:"metricId"`
+	ActualValue float64 `json:"actualValue"`
+	Tiers       string  `json:"tiers"`
+	Remark      string  `json:"remark"`
+}
+
+func (a *PerfApi) SavePeriodData(c *gin.Context) {
+	var req savePeriodDataReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	d, err := perfService.SavePeriodData(utils.GetUserID(c), req.PeriodID, req.MetricID, req.ActualValue, req.Tiers, req.Remark)
+	if err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	response.OkWithData(d, c)
+}
+
+func (a *PerfApi) ClosePeriod(c *gin.Context) {
+	var req periodIDReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	pending, err := perfService.ClosePeriod(req.PeriodID)
+	if err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	if len(pending) > 0 {
+		response.FailWithDetailed(pending, "尚有未提交的评分任务，不能关周期", c)
+		return
+	}
+	response.OkWithMessage("已关周期并完成汇总", c)
+}
+
+func (a *PerfApi) GetEvaluations(c *gin.Context) {
+	pid, _ := strconv.Atoi(c.Query("periodId"))
+	list, err := perfService.GetEvaluations(uint(pid))
+	if err != nil {
+		response.FailWithMessage("获取失败", c)
+		return
+	}
+	response.OkWithData(list, c)
 }

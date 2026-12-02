@@ -13,6 +13,7 @@ func bizModel() error {
 		perf.Metric{},
 		perf.PeriodData{},
 		perf.Period{},
+		perf.PeriodParticipant{},
 		perf.Template{},
 		perf.TemplateItem{},
 		perf.TemplateEvaluator{},
