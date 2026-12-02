@@ -6,6 +6,7 @@ import (
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/perf"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"go.uber.org/zap"
 )
 
@@ -155,6 +156,45 @@ func seedPerf() error {
 			}
 		}
 	}
+	if err := syncPerfApis(); err != nil {
+		return err
+	}
 	global.GVA_LOG.Info("perf seed data synced", zap.Int("templates", len(sf.Templates)))
+	return nil
+}
+
+// perfAPIList 绩效模块接口清单（同步到 sys_apis 并授权给超级管理员 888）
+var perfAPIList = []struct{ Path, Method, Desc string }{
+	{"/perf/projects", "GET", "绩效-项目列表"},
+	{"/perf/project", "POST", "绩效-新建项目"},
+	{"/perf/project", "PUT", "绩效-更新项目"},
+	{"/perf/metrics", "GET", "绩效-共享指标列表"},
+	{"/perf/templates", "GET", "绩效-模板列表"},
+	{"/perf/template", "GET", "绩效-模板详情"},
+	{"/perf/templateItem", "POST", "绩效-新建指标项"},
+	{"/perf/templateItem", "PUT", "绩效-更新指标项"},
+	{"/perf/templateItem", "DELETE", "绩效-删除指标项"},
+	{"/perf/periods", "GET", "绩效-周期列表"},
+	{"/perf/period", "POST", "绩效-新建周期"},
+	{"/perf/period", "PUT", "绩效-更新周期"},
+}
+
+// syncPerfApis 把绩效接口写入 sys_apis 并给超级管理员角色(888)加 casbin 策略（幂等）
+func syncPerfApis() error {
+	db := global.GVA_DB
+	for _, a := range perfAPIList {
+		api := system.SysApi{Path: a.Path, Method: a.Method, ApiGroup: "绩效考核", Description: a.Desc}
+		if err := db.Where("path = ? AND method = ?", a.Path, a.Method).FirstOrCreate(&api).Error; err != nil {
+			return err
+		}
+		rule := map[string]interface{}{"ptype": "p", "v0": "888", "v1": a.Path, "v2": a.Method}
+		var cnt int64
+		db.Table("casbin_rule").Where("ptype = ? AND v0 = ? AND v1 = ? AND v2 = ?", "p", "888", a.Path, a.Method).Count(&cnt)
+		if cnt == 0 {
+			if err := db.Table("casbin_rule").Create(rule).Error; err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
