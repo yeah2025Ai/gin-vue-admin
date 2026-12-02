@@ -361,7 +361,12 @@ func newPerfExportStyles(f *excelize.File) (perfExportStyles, error) {
 }
 
 func perfPageSetup(f *excelize.File, sheet string) {
-	_ = f.SetPageSetup(sheet, &excelize.PageSetupOptions{Size: 9, Orientation: "portrait", FitToPage: true, FitToWidth: 1, FitToHeight: 0})
+	// excelize v2.9.0：纸张/方向/缩放走 SetPageLayout（字段均为指针），FitToPage 走 SetSheetProps
+	size, fitWidth, fitHeight := 9, 1, 0
+	orientation := "portrait"
+	fit := true
+	_ = f.SetSheetProps(sheet, &excelize.SheetPropsOptions{FitToPage: &fit})
+	_ = f.SetPageLayout(sheet, &excelize.PageLayoutOptions{Size: &size, Orientation: &orientation, FitToWidth: &fitWidth, FitToHeight: &fitHeight})
 }
 
 func (s *PerfService) ExportPersonal(evaluationID, viewerID uint) (*excelize.File, string, error) {
