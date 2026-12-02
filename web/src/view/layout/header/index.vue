@@ -46,6 +46,7 @@
     </div>
 
     <div class="ml-2 flex shrink-0 items-center gap-2">
+      <!-- 授权版演示入口已屏蔽（2026-12-02 用户要求隐藏）
       <el-tooltip effect="dark" content="查看授权版演示站" placement="bottom">
         <el-button
           type="primary"
@@ -59,6 +60,7 @@
           <span v-if="!isMobile" class="ml-1">授权版演示</span>
         </el-button>
       </el-tooltip>
+      -->
       <tools />
       <el-dropdown>
         <div class="flex justify-center items-center h-full w-full">
