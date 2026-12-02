@@ -192,7 +192,10 @@ var perfAPIList = []struct{ Path, Method, Desc string }{
 	{"/perf/autoBindEvaluators", "POST", "绩效-自动绑定评分人"},
 }
 
-// syncPerfApis 把绩效接口写入 sys_apis 并给超级管理员角色(888)加 casbin 策略（幂等）
+// perfZ1AuthorityID 人事管理员（Z1）角色ID：与超级管理员一起，是仅有的两个能看匿名评分痕迹的角色
+const perfZ1AuthorityID = 1001
+
+// syncPerfApis 把绩效接口写入 sys_apis 并给超级管理员(888)与人事管理员(1001)加 casbin 策略（幂等）
 func syncPerfApis() error {
 	db := global.GVA_DB
 	for _, a := range perfAPIList {
@@ -212,9 +215,14 @@ func syncPerfApis() error {
 	return nil
 }
 
-// syncPerfMenus 注册绩效前端菜单并授权给超级管理员（幂等）
+// syncPerfMenus 注册绩效前端菜单并授权给超级管理员与人事管理员（幂等）；同时确保人事管理员角色存在
 func syncPerfMenus() error {
 	db := global.GVA_DB
+	zero := uint(0)
+	z1 := system.SysAuthority{AuthorityId: perfZ1AuthorityID, AuthorityName: "人事管理员", ParentId: &zero, DefaultRouter: "dashboard"}
+	if err := db.Where("authority_id = ?", perfZ1AuthorityID).FirstOrCreate(&z1).Error; err != nil {
+		return err
+	}
 	menus := []system.SysBaseMenu{
 		{Path: "perfTemplate", Name: "perfTemplate", Component: "view/perf/template.vue", Sort: 90, Meta: system.Meta{Title: "绩效模板", Icon: "document"}},
 		{Path: "perfPeriod", Name: "perfPeriod", Component: "view/perf/period.vue", Sort: 91, Meta: system.Meta{Title: "考核周期", Icon: "calendar"}},
@@ -225,14 +233,16 @@ func syncPerfMenus() error {
 		if err := db.Where("name = ?", menu.Name).FirstOrCreate(&menu).Error; err != nil {
 			return err
 		}
-		var cnt int64
-		db.Table("sys_authority_menus").Where("sys_authority_authority_id = ? AND sys_base_menu_id = ?", 888, menu.ID).Count(&cnt)
-		if cnt == 0 {
-			if err := db.Table("sys_authority_menus").Create(map[string]interface{}{
-				"sys_authority_authority_id": 888,
-				"sys_base_menu_id":           menu.ID,
-			}).Error; err != nil {
-				return err
+		for _, roleID := range []uint{888, perfZ1AuthorityID} {
+			var cnt int64
+			db.Table("sys_authority_menus").Where("sys_authority_authority_id = ? AND sys_base_menu_id = ?", roleID, menu.ID).Count(&cnt)
+			if cnt == 0 {
+				if err := db.Table("sys_authority_menus").Create(map[string]interface{}{
+					"sys_authority_authority_id": roleID,
+					"sys_base_menu_id":           menu.ID,
+				}).Error; err != nil {
+					return err
+				}
 			}
 		}
 	}
