@@ -45,7 +45,9 @@
               </transition>
             </div>
           </router-view>
+          <!-- 页脚组件按用户要求不在布局中渲染（2026-12-03）；bottomInfo.vue 原文件保持不改动
           <BottomInfo />
+          -->
         </div>
       </div>
     </div>
@@ -57,7 +59,7 @@
   import GvaHeader from '@/view/layout/header/index.vue'
   import useResponsive from '@/hooks/responsive'
   import GvaTabs from './tabs/index.vue'
-  import BottomInfo from '@/components/bottomInfo/bottomInfo.vue'
+  // import BottomInfo from '@/components/bottomInfo/bottomInfo.vue'
   import { emitter } from '@/utils/bus.js'
   import { ref, onMounted, nextTick, reactive, watchEffect } from 'vue'
   import { useRouter, useRoute } from 'vue-router'

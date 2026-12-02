@@ -8,7 +8,6 @@ Licensed under the Apache License, Version 2.0. See the repository LICENSE file.
   <div
     class="flex flex-col md:flex-row gap-2 items-center text-sm text-slate-700 dark:text-slate-500 justify-center py-2"
   >
-    <!-- 页脚品牌信息已按用户要求屏蔽（2026-12-03）
     <div class="text-center">
       <span class="mr-1">Powered by</span>
       <span>
@@ -19,9 +18,7 @@ Licensed under the Apache License, Version 2.0. See the repository LICENSE file.
         >
       </span>
     </div>
-    -->
     <slot />
-    <!--
     <div class="text-center">
       <span class="mr-1">Copyright</span>
       <span>
@@ -32,7 +29,6 @@ Licensed under the Apache License, Version 2.0. See the repository LICENSE file.
         >
       </span>
     </div>
-    -->
   </div>
 </template>
 
