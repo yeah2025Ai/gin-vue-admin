@@ -21,6 +21,9 @@ var perfSeedGLC []byte
 //go:embed perf_seed_ccb.json
 var perfSeedCCB []byte
 
+//go:embed perf_seed_hq.json
+var perfSeedHQ []byte
+
 type seedTier struct {
 	Min   float64  `json:"min"`
 	Max   *float64 `json:"max"`
@@ -74,14 +77,13 @@ type seedFile struct {
 func seedPerf() error {
 	db := global.GVA_DB
 	var sf seedFile
-	for i, raw := range [][]byte{perfSeedHuaxing, perfSeedGLC, perfSeedCCB} {
+	for i, raw := range [][]byte{perfSeedHuaxing, perfSeedGLC, perfSeedCCB, perfSeedHQ} {
 		var part seedFile
 		if err := json.Unmarshal(raw, &part); err != nil {
 			return err
 		}
-		if i == 0 {
-			sf.Projects = part.Projects
-		}
+		_ = i
+		sf.Projects = append(sf.Projects, part.Projects...)
 		sf.Metrics = append(sf.Metrics, part.Metrics...)
 		sf.Templates = append(sf.Templates, part.Templates...)
 	}
