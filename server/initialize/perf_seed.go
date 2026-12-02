@@ -228,10 +228,21 @@ func syncPerfApis() error {
 		return nil
 	}
 	for _, a := range taskAPIs {
-		for _, role := range []string{"888", "8881"} {
+		for _, role := range []string{"888", "8881", "1122"} {
 			if err := grant(role, a.Path, a.Method); err != nil {
 				return err
 			}
+		}
+	}
+	// HX(1122) 是用户自建的评分人员角色（韩总/孙总/矿长/员工甲乙等 6 人仅挂此角色）：
+	// 除交分接口外，只补登录后必需的平台基础接口（取菜单/个人信息/退出/改密），不给任何管理接口
+	hxBasics := []struct{ Path, Method string }{
+		{"/menu/getMenu", "POST"}, {"/user/getUserInfo", "GET"},
+		{"/jwt/jsonInBlacklist", "POST"}, {"/user/changePassword", "POST"},
+	}
+	for _, a := range hxBasics {
+		if err := grant("1122", a.Path, a.Method); err != nil {
+			return err
 		}
 	}
 	for _, a := range perfAPIList {
@@ -243,16 +254,6 @@ func syncPerfApis() error {
 			return err
 		}
 	}
-	// 把 888 的全部 casbin 策略镜像给 1001：人事管理员是管理员级角色，缺平台基础接口（如用户信息/菜单）
-	// 会导致登录与角色切换被拦（“不存在可以登陆的首页”）
-	type apiRule struct{ V1, V2 string }
-	var baseRules []apiRule
-	db.Table("casbin_rule").Select("v1, v2").Where("ptype = 'p' AND v0 = '888'").Scan(&baseRules)
-	for _, r := range baseRules {
-		if err := grant("1001", r.V1, r.V2); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
@@ -260,8 +261,13 @@ func syncPerfApis() error {
 func syncPerfMenus() error {
 	db := global.GVA_DB
 	zero := uint(0)
-	z1 := system.SysAuthority{AuthorityId: perfZ1AuthorityID, AuthorityName: "人事管理员", ParentId: &zero, DefaultRouter: "dashboard"}
+	z1 := system.SysAuthority{AuthorityId: perfZ1AuthorityID, AuthorityName: "人事管理员", ParentId: &zero, DefaultRouter: "perfPeriod"}
 	if err := db.Where("authority_id = ?", perfZ1AuthorityID).FirstOrCreate(&z1).Error; err != nil {
+		return err
+	}
+	// 根因修复：1001 的默认路由必须是它实际拥有的路由。之前写死 "dashboard" 但未授仪表盘菜单，
+	// 切角色时报“找不到默认路由”，且 admin 锁在 1001 上后登录直接报“不存在可以登陆的首页”
+	if err := db.Model(&system.SysAuthority{}).Where("authority_id = ?", perfZ1AuthorityID).Update("default_router", "perfPeriod").Error; err != nil {
 		return err
 	}
 	// admin 账号（ID 1）角色修复与挂载：主角色恢复为普通用户(888，本部署中 admin 靠它持有系统权限)，
@@ -321,8 +327,8 @@ func syncPerfMenus() error {
 			return err
 		}
 		if menu.Name == "perfMyTasks" {
-			// 我的待评：全体员工（普通用户 888 / 子角色 8881）+ 人事管理员
-			for _, roleID := range []uint{888, 8881, perfZ1AuthorityID} {
+			// 我的待评：全体员工（普通用户 888 / 子角色 8881）+ 人事管理员 + HX 评分人员(1122)
+			for _, roleID := range []uint{888, 8881, perfZ1AuthorityID, 1122} {
 				if err := grantMenu(roleID, menu.ID); err != nil {
 					return err
 				}
@@ -337,8 +343,9 @@ func syncPerfMenus() error {
 			return err
 		}
 	}
-	// 菜单关联整体修复（自愈）：888 恢复为“全部菜单减去绩效管理两页”（与系统种子口径一致，admin 靠此操作系统菜单，
-	// 曾被清空导致角色管理/用户管理 404）；1001 授予全部菜单，保证其默认路由 dashboard 可落地、绩效菜单齐全
+	// 菜单关联自愈：888 恢复为“全部菜单减去绩效管理两页”（与系统种子口径一致，admin 靠此操作系统菜单，
+	// 曾被清空导致角色管理/用户管理 404）。注意：1001 只授绩效菜单 + 仪表盘，不批量授系统管理菜单，
+	// 否则挂着 1001 的 z1renshi 也会拿到系统管理权限
 	var allMenus []system.SysBaseMenu
 	if err := db.Find(&allMenus).Error; err == nil {
 		var menus888 []system.SysBaseMenu
@@ -352,9 +359,16 @@ func syncPerfMenus() error {
 		if err := db.Where("authority_id = ?", 888).First(&auth888).Error; err == nil {
 			_ = db.Model(&auth888).Association("SysBaseMenus").Replace(menus888)
 		}
+		// 收紧 1001 的菜单（收回 push12 临时授的全部菜单）：只保留仪表盘 + 绩效模板 + 考核周期 + 我的待评
+		var menus1001 []system.SysBaseMenu
+		for _, mm := range allMenus {
+			if mm.Name == "dashboard" || mm.Name == "perfTemplate" || mm.Name == "perfPeriod" || mm.Name == "perfMyTasks" {
+				menus1001 = append(menus1001, mm)
+			}
+		}
 		var authZ1 system.SysAuthority
 		if err := db.Where("authority_id = ?", perfZ1AuthorityID).First(&authZ1).Error; err == nil {
-			_ = db.Model(&authZ1).Association("SysBaseMenus").Replace(allMenus)
+			_ = db.Model(&authZ1).Association("SysBaseMenus").Replace(menus1001)
 		}
 	}
 	return nil
