@@ -254,7 +254,14 @@ func syncPerfMenus() error {
 	if err := db.Where("authority_id = ?", perfZ1AuthorityID).FirstOrCreate(&z1).Error; err != nil {
 		return err
 	}
-	// admin 账号（ID 1）自动挂人事管理员角色，保证系统所有者不被锁在绩效模块外
+	// admin 账号（ID 1）角色修复与挂载：主角色恢复为普通用户(888，本部署中 admin 靠它持有系统权限)，
+	// 清理误挂的子角色(8881)/测试角色(9528)，仅保留 888 与人事管理员(1001)
+	if err := db.Exec("UPDATE sys_users SET authority_id = 888 WHERE id = 1 AND authority_id <> 888").Error; err != nil {
+		return err
+	}
+	if err := db.Exec("DELETE FROM sys_user_authority WHERE sys_user_id = 1 AND sys_authority_authority_id NOT IN (888, ?)", perfZ1AuthorityID).Error; err != nil {
+		return err
+	}
 	var linkCnt int64
 	db.Table("sys_user_authority").Where("sys_user_id = ? AND sys_authority_authority_id = ?", 1, perfZ1AuthorityID).Count(&linkCnt)
 	if linkCnt == 0 {
@@ -279,6 +286,20 @@ func syncPerfMenus() error {
 			}).Error
 		}
 		return nil
+	}
+	// 人事管理员需要仪表盘作为默认路由落点，否则角色切换会报“找不到默认路由”
+	var dash system.SysBaseMenu
+	if err := db.Where("name = ?", "dashboard").First(&dash).Error; err == nil {
+		var dcnt int64
+		db.Table("sys_authority_menus").Where("sys_authority_authority_id = ? AND sys_base_menu_id = ?", perfZ1AuthorityID, dash.ID).Count(&dcnt)
+		if dcnt == 0 {
+			if err := db.Table("sys_authority_menus").Create(map[string]interface{}{
+				"sys_authority_authority_id": perfZ1AuthorityID,
+				"sys_base_menu_id":           dash.ID,
+			}).Error; err != nil {
+				return err
+			}
+		}
 	}
 	for _, m := range menus {
 		menu := m
