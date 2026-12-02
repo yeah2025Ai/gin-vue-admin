@@ -35,11 +35,19 @@ type seedItem struct {
 	MaxScore         float64         `json:"maxScore"`
 	Standard         string          `json:"standard"`
 	Mode             string          `json:"mode"`
+	Metric           string          `json:"metric"`
 	Anonymous        bool            `json:"anonymous"`
 	EvidenceRequired bool            `json:"evidenceRequired"`
 	MaxEvaluators    int             `json:"maxEvaluators"`
 	Tiers            []seedTier      `json:"tiers"`
 	Evaluators       []seedEvaluator `json:"evaluators"`
+}
+
+type seedMetric struct {
+	Project string     `json:"project"`
+	Name    string     `json:"name"`
+	Unit    string     `json:"unit"`
+	Tiers   []seedTier `json:"tiers"`
 }
 
 type seedTemplate struct {
@@ -54,6 +62,7 @@ type seedFile struct {
 		Name string `json:"name"`
 		Sort int    `json:"sort"`
 	} `json:"projects"`
+	Metrics   []seedMetric   `json:"metrics"`
 	Templates []seedTemplate `json:"templates"`
 }
 
@@ -76,6 +85,7 @@ func seedPerf() error {
 		if i == 0 {
 			sf.Projects = part.Projects
 		}
+		sf.Metrics = append(sf.Metrics, part.Metrics...)
 		sf.Templates = append(sf.Templates, part.Templates...)
 	}
 	projectIDs := make(map[string]uint)
@@ -85,6 +95,22 @@ func seedPerf() error {
 			return err
 		}
 		projectIDs[p.Code] = proj.ID
+	}
+	metricIDs := make(map[string]uint)
+	for _, m := range sf.Metrics {
+		var tiersJSON string
+		if len(m.Tiers) > 0 {
+			b, err := json.Marshal(m.Tiers)
+			if err != nil {
+				return err
+			}
+			tiersJSON = string(b)
+		}
+		mt := perf.Metric{ProjectID: projectIDs[m.Project], Name: m.Name, Unit: m.Unit, DefaultTiers: tiersJSON}
+		if err := db.Create(&mt).Error; err != nil {
+			return err
+		}
+		metricIDs[m.Project+"|"+m.Name] = mt.ID
 	}
 	for ti, t := range sf.Templates {
 		tpl := perf.Template{ProjectID: projectIDs[t.Project], PositionName: t.Position, Sort: ti + 1, Status: 1}
@@ -107,6 +133,7 @@ func seedPerf() error {
 				MaxScore:         it.MaxScore,
 				Standard:         it.Standard,
 				ScoreMode:        it.Mode,
+				MetricID:         metricIDs[t.Project+"|"+it.Metric],
 				Anonymous:        it.Anonymous,
 				EvidenceRequired: it.EvidenceRequired,
 				TierConfig:       tierJSON,
