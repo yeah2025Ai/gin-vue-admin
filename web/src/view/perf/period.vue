@@ -23,6 +23,8 @@
             <el-button type="primary" link @click="doExpand(scope.row)">展开任务</el-button>
             <el-button type="primary" link @click="openData(scope.row)">数据录入</el-button>
             <el-button type="primary" link @click="openResults(scope.row)">结果</el-button>
+            <el-button type="primary" link @click="openCopy(scope.row)">复制</el-button>
+            <el-button v-if="scope.row.status === 0" type="danger" link @click="doDelete(scope.row)">删除</el-button>
             <el-button type="danger" link @click="doClose(scope.row)">关周期</el-button>
           </template>
         </el-table-column>
@@ -178,7 +180,8 @@ import {
   getPerfUsers, getPerfTemplates, getPerfParticipants, setPerfParticipants,
   expandPerfPeriod, getPerfPeriodData, savePerfPeriodData, closePerfPeriod, getPerfEvaluations,
   publishPerfPeriod, exportPerfSummary, getPerfAppeals, handlePerfAppeal,
-  getPerfEvaluationDetail, createPerfAppeal, exportPerfPersonal
+  getPerfEvaluationDetail, createPerfAppeal, exportPerfPersonal,
+  copyPerfPeriod, deletePerfPeriod
 } from '@/api/perf'
 
 defineOptions({ name: 'PerfPeriod' })
@@ -370,6 +373,27 @@ const registerAppeal = async (row) => {
   if (!value) return
   const res = await createPerfAppeal({ evaluationId: row.ID, reason: value })
   if (res.code === 0) ElMessage.success('申诉已登记，可在申诉处理中跟进')
+}
+
+const openCopy = async (row) => {
+  const { value } = await ElMessageBox.prompt('输入新周期月份（格式 2026-12），留空则自动顺延一个月。参评名单与数据档位配置会一并复制，名单里不参加的人在新周期里剔除即可', '复制周期', {
+    confirmButtonText: '复制', cancelButtonText: '取消', inputPlaceholder: '2026-12'
+  }).catch(() => ({ value: undefined }))
+  if (value === undefined) return
+  const res = await copyPerfPeriod({ sourceId: row.ID, month: value || '' })
+  if (res.code === 0) {
+    ElMessage.success(`已复制为「${res.data.name}」（草稿），请核对参评名单后展开任务`)
+    getTableData()
+  }
+}
+
+const doDelete = async (row) => {
+  await ElMessageBox.confirm(`确认删除草稿周期「${row.name}」？名单与任务会一并删除`, '删除周期', { type: 'warning' }).catch(() => Promise.reject())
+  const res = await deletePerfPeriod(row.ID)
+  if (res.code === 0) {
+    ElMessage.success('已删除')
+    getTableData()
+  }
 }
 
 const doClose = async (row) => {

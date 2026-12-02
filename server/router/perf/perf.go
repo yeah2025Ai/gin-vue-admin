@@ -19,6 +19,8 @@ func (r *PerfRouter) InitPerfRouter(Router *gin.RouterGroup) {
 		perfRouter.GET("periods", perfApi.GetPeriods)
 		perfRouter.POST("period", perfApi.CreatePeriod)
 		perfRouter.PUT("period", perfApi.UpdatePeriod)
+		perfRouter.POST("copyPeriod", perfApi.CopyPeriod)
+		perfRouter.DELETE("period", perfApi.DeletePeriod)
 		perfRouter.GET("users", perfApi.GetUsers)
 		perfRouter.GET("participants", perfApi.GetParticipants)
 		perfRouter.POST("participants", perfApi.SetParticipants)

@@ -430,3 +430,32 @@ func (a *PerfApi) ExportSummary(c *gin.Context) {
 	c.Header("Content-Disposition", "attachment; filename=summary.xlsx")
 	_ = f.Write(c.Writer)
 }
+
+type copyPeriodReq struct {
+	SourceID uint   `json:"sourceId"`
+	Month    string `json:"month"`
+	Name     string `json:"name"`
+}
+
+func (a *PerfApi) CopyPeriod(c *gin.Context) {
+	var req copyPeriodReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	np, err := perfService.CopyPeriod(req.SourceID, req.Month, req.Name)
+	if err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	response.OkWithData(np, c)
+}
+
+func (a *PerfApi) DeletePeriod(c *gin.Context) {
+	id, _ := strconv.Atoi(c.Query("id"))
+	if err := perfService.DeletePeriod(uint(id)); err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	response.OkWithMessage("已删除", c)
+}

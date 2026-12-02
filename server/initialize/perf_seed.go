@@ -7,6 +7,8 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/perf"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
+	"github.com/flipped-aurora/gin-vue-admin/server/utils"
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
 
@@ -159,7 +161,10 @@ func seedPerf() error {
 	if err := syncPerfApis(); err != nil {
 		return err
 	}
-	return syncPerfMenus()
+	if err := syncPerfMenus(); err != nil {
+		return err
+	}
+	return syncPerfTestUsers()
 	global.GVA_LOG.Info("perf seed data synced", zap.Int("templates", len(sf.Templates)))
 	return nil
 }
@@ -178,6 +183,8 @@ var perfAPIList = []struct{ Path, Method, Desc string }{
 	{"/perf/periods", "GET", "绩效-周期列表"},
 	{"/perf/period", "POST", "绩效-新建周期"},
 	{"/perf/period", "PUT", "绩效-更新周期"},
+	{"/perf/period", "DELETE", "绩效-删除周期（仅草稿）"},
+	{"/perf/copyPeriod", "POST", "绩效-复制上期周期"},
 	{"/perf/users", "GET", "绩效-用户列表"},
 	{"/perf/participants", "GET", "绩效-参评名单"},
 	{"/perf/participants", "POST", "绩效-设置参评名单"},
@@ -369,6 +376,39 @@ func syncPerfMenus() error {
 		var authZ1 system.SysAuthority
 		if err := db.Where("authority_id = ?", perfZ1AuthorityID).First(&authZ1).Error; err == nil {
 			_ = db.Model(&authZ1).Association("SysBaseMenus").Replace(menus1001)
+		}
+	}
+	return nil
+}
+
+// perfTestUsers 岗位测试账号（脚本注入，幂等）：三项目 20 个岗位各一个，密码统一 123456，角色 HX(1122)
+var perfTestUsers = []struct{ Username, Nick string }{
+	{"hx_xmjl", "华兴项目经理"}, {"hx_kz", "华兴矿长"}, {"hx_pbkj", "华兴磅房会计"}, {"hx_bpg", "华兴爆破工"},
+	{"hx_jxgl", "华兴机械管理员"}, {"hx_jxg", "华兴机修工"}, {"hx_kgy", "华兴库管员"}, {"hx_scx", "华兴生产线维保"},
+	{"glc_xmjl", "GLC项目经理"}, {"glc_kz", "GLC矿长"}, {"glc_pbkj", "GLC磅房会计"}, {"glc_jxgl", "GLC机械管理员"}, {"glc_scx", "GLC生产线维保"},
+	{"ccb_zz", "CCB站长"}, {"ccb_bsg", "CCB泵送工"}, {"ccb_syszr", "CCB实验室主任"}, {"ccb_qxg", "CCB汽修工"},
+	{"ccb_dg", "CCB电工"}, {"ccb_scx", "CCB生产线"}, {"ccb_pbkj", "CCB磅房会计"},
+}
+
+// syncPerfTestUsers 启动时补齐岗位测试账号并挂 HX 角色（已存在的账号不覆盖密码）
+func syncPerfTestUsers() error {
+	db := global.GVA_DB
+	for _, tu := range perfTestUsers {
+		user := system.SysUser{
+			UUID: uuid.New(), Username: tu.Username, NickName: tu.Nick,
+			Password: utils.BcryptHash("123456"), AuthorityId: 1122, Enable: 1,
+		}
+		if err := db.Where("username = ?", tu.Username).FirstOrCreate(&user).Error; err != nil {
+			return err
+		}
+		var cnt int64
+		db.Table("sys_user_authority").Where("sys_user_id = ? AND sys_authority_authority_id = ?", user.ID, 1122).Count(&cnt)
+		if cnt == 0 {
+			if err := db.Table("sys_user_authority").Create(map[string]interface{}{
+				"sys_user_id": user.ID, "sys_authority_authority_id": 1122,
+			}).Error; err != nil {
+				return err
+			}
 		}
 	}
 	return nil

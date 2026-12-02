@@ -603,3 +603,65 @@ func (s *PerfService) AutoBindEvaluators() (map[string]int, error) {
 	return map[string]int{"bound": bound, "skipped": skipped, "fixed": fixed}, nil
 }
 
+
+// ---------- 复制上期与删除草稿 ----------
+
+// CopyPeriod 复制周期：同项目新建一期，参评名单与数据档位配置一并复制（实际值/得分清零，Z1 剔除不参评的人即可）
+func (s *PerfService) CopyPeriod(sourceID uint, newMonth, newName string) (perf.Period, error) {
+	var src perf.Period
+	if err := global.GVA_DB.First(&src, sourceID).Error; err != nil {
+		return perf.Period{}, err
+	}
+	month := newMonth
+	if month == "" {
+		t, err := time.Parse("2006-01", src.YearMonth)
+		if err != nil {
+			return perf.Period{}, errors.New("源周期月份格式不正确")
+		}
+		month = t.AddDate(0, 1, 0).Format("2006-01")
+	}
+	name := newName
+	if name == "" {
+		var proj perf.Project
+		_ = global.GVA_DB.First(&proj, src.ProjectID).Error
+		t, _ := time.Parse("2006-01", month)
+		name = fmt.Sprintf("%s%d年%d月考核", strings.TrimSuffix(proj.Name, "项目"), t.Year(), int(t.Month()))
+	}
+	np := perf.Period{ProjectID: src.ProjectID, YearMonth: month, Name: name, Status: 0}
+	if err := global.GVA_DB.Create(&np).Error; err != nil {
+		return perf.Period{}, err
+	}
+	var parts []perf.PeriodParticipant
+	global.GVA_DB.Where("period_id = ?", src.ID).Find(&parts)
+	for _, p := range parts {
+		_ = global.GVA_DB.Create(&perf.PeriodParticipant{PeriodID: np.ID, ProjectID: p.ProjectID, UserID: p.UserID, TemplateID: p.TemplateID}).Error
+	}
+	var datas []perf.PeriodData
+	global.GVA_DB.Where("period_id = ?", src.ID).Find(&datas)
+	for _, d := range datas {
+		_ = global.GVA_DB.Create(&perf.PeriodData{PeriodID: np.ID, MetricID: d.MetricID, Tiers: d.Tiers}).Error
+	}
+	return np, nil
+}
+
+// DeletePeriod 删除草稿周期（仅状态 0），连带名单/任务/评分/周期数据/结果
+func (s *PerfService) DeletePeriod(periodID uint) error {
+	var p perf.Period
+	if err := global.GVA_DB.First(&p, periodID).Error; err != nil {
+		return err
+	}
+	if p.Status != 0 {
+		return errors.New("只能删除草稿状态的周期；已开始的周期请走关周期")
+	}
+	db := global.GVA_DB
+	var assignIDs []uint
+	db.Model(&perf.Assignment{}).Where("period_id = ?", periodID).Pluck("id", &assignIDs)
+	if len(assignIDs) > 0 {
+		db.Where("assignment_id IN ?", assignIDs).Delete(&perf.Score{})
+	}
+	db.Where("period_id = ?", periodID).Delete(&perf.Assignment{})
+	db.Where("period_id = ?", periodID).Delete(&perf.PeriodParticipant{})
+	db.Where("period_id = ?", periodID).Delete(&perf.PeriodData{})
+	db.Where("period_id = ?", periodID).Delete(&perf.Evaluation{})
+	return db.Delete(&p).Error
+}
