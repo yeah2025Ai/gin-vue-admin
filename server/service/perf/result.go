@@ -317,6 +317,53 @@ func scoreStr(f *float64) string {
 	return trimNum(*f)
 }
 
+// ---------- 导出样式（列宽/行高/边框/字体/对齐/打印设置，写死在导出代码中） ----------
+
+func perfThinBorder() []excelize.Border {
+	return []excelize.Border{
+		{Type: "left", Color: "BFBFBF", Style: 1},
+		{Type: "right", Color: "BFBFBF", Style: 1},
+		{Type: "top", Color: "BFBFBF", Style: 1},
+		{Type: "bottom", Color: "BFBFBF", Style: 1},
+	}
+}
+
+type perfExportStyles struct {
+	title, info, header, cell, center, total, sign int
+}
+
+func newPerfExportStyles(f *excelize.File) (perfExportStyles, error) {
+	var st perfExportStyles
+	var err error
+	mk := func(s *excelize.Style) (int, error) { return f.NewStyle(s) }
+	if st.title, err = mk(&excelize.Style{Font: &excelize.Font{Bold: true, Size: 14}, Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"}}); err != nil {
+		return st, err
+	}
+	if st.info, err = mk(&excelize.Style{Font: &excelize.Font{Size: 11}, Alignment: &excelize.Alignment{Vertical: "center"}}); err != nil {
+		return st, err
+	}
+	if st.header, err = mk(&excelize.Style{Font: &excelize.Font{Bold: true, Size: 11}, Fill: excelize.Fill{Type: "pattern", Pattern: 1, Color: []string{"D9E1F2"}}, Border: perfThinBorder(), Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center", WrapText: true}}); err != nil {
+		return st, err
+	}
+	if st.cell, err = mk(&excelize.Style{Font: &excelize.Font{Size: 11}, Border: perfThinBorder(), Alignment: &excelize.Alignment{Vertical: "center", WrapText: true}}); err != nil {
+		return st, err
+	}
+	if st.center, err = mk(&excelize.Style{Font: &excelize.Font{Size: 11}, Border: perfThinBorder(), Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center", WrapText: true}}); err != nil {
+		return st, err
+	}
+	if st.total, err = mk(&excelize.Style{Font: &excelize.Font{Bold: true, Size: 11}, Fill: excelize.Fill{Type: "pattern", Pattern: 1, Color: []string{"FFF2CC"}}, Border: perfThinBorder(), Alignment: &excelize.Alignment{Vertical: "center"}}); err != nil {
+		return st, err
+	}
+	if st.sign, err = mk(&excelize.Style{Font: &excelize.Font{Size: 11}, Alignment: &excelize.Alignment{Vertical: "center"}}); err != nil {
+		return st, err
+	}
+	return st, nil
+}
+
+func perfPageSetup(f *excelize.File, sheet string) {
+	_ = f.SetPageSetup(sheet, &excelize.PageSetupOptions{Size: 9, Orientation: "portrait", FitToPage: true, FitToWidth: 1, FitToHeight: 0})
+}
+
 func (s *PerfService) ExportPersonal(evaluationID, viewerID uint) (*excelize.File, string, error) {
 	detail, err := s.GetEvaluationDetail(evaluationID, viewerID)
 	if err != nil {
@@ -325,14 +372,26 @@ func (s *PerfService) ExportPersonal(evaluationID, viewerID uint) (*excelize.Fil
 	f := excelize.NewFile()
 	sheet := "考核表"
 	f.SetSheetName("Sheet1", sheet)
+	st, err := newPerfExportStyles(f)
+	if err != nil {
+		return nil, "", err
+	}
 	title := fmt.Sprintf("%s %s 绩效考核表", detail.ProjectName, detail.YearMonth)
 	f.SetCellValue(sheet, "A1", title)
+	f.MergeCell(sheet, "A1", "E1")
+	f.SetCellStyle(sheet, "A1", "E1", st.title)
+	f.SetRowHeight(sheet, 1, 26)
 	f.SetCellValue(sheet, "A2", fmt.Sprintf("被评人：%s    岗位：%s    周期：%s", detail.Evaluation.EvaluateeName, detail.Evaluation.TemplateName, detail.PeriodName))
+	f.MergeCell(sheet, "A2", "E2")
+	f.SetCellStyle(sheet, "A2", "E2", st.info)
+	f.SetRowHeight(sheet, 2, 20)
 	headers := []string{"一级指标", "二级指标", "满分", "得分", "评分标准/依据"}
 	for i, h := range headers {
 		cell, _ := excelize.CoordinatesToCellName(i+1, 4)
 		f.SetCellValue(sheet, cell, h)
 	}
+	f.SetCellStyle(sheet, "A4", "E4", st.header)
+	f.SetRowHeight(sheet, 4, 20)
 	row := 5
 	for _, it := range detail.Items {
 		f.SetCellValue(sheet, fmt.Sprintf("A%d", row), it.Module)
@@ -347,14 +406,27 @@ func (s *PerfService) ExportPersonal(evaluationID, viewerID uint) (*excelize.Fil
 			note += c
 		}
 		f.SetCellValue(sheet, fmt.Sprintf("E%d", row), note)
+		f.SetCellStyle(sheet, fmt.Sprintf("A%d", row), fmt.Sprintf("B%d", row), st.cell)
+		f.SetCellStyle(sheet, fmt.Sprintf("C%d", row), fmt.Sprintf("D%d", row), st.center)
+		f.SetCellStyle(sheet, fmt.Sprintf("E%d", row), fmt.Sprintf("E%d", row), st.cell)
+		f.SetRowHeight(sheet, row, 30)
 		row++
 	}
 	f.SetCellValue(sheet, fmt.Sprintf("A%d", row), fmt.Sprintf("总分：%s    等级：%s    绩效系数：%s", trimNum(detail.Evaluation.TotalScore), detail.Evaluation.Grade, trimNum(detail.Evaluation.Coefficient)))
+	f.MergeCell(sheet, fmt.Sprintf("A%d", row), fmt.Sprintf("E%d", row))
+	f.SetCellStyle(sheet, fmt.Sprintf("A%d", row), fmt.Sprintf("E%d", row), st.total)
+	f.SetRowHeight(sheet, row, 22)
 	row += 2
 	f.SetCellValue(sheet, fmt.Sprintf("A%d", row), "员工签字：____________    直属上级：____________    总部办公室：____________")
+	f.MergeCell(sheet, fmt.Sprintf("A%d", row), fmt.Sprintf("E%d", row))
+	f.SetCellStyle(sheet, fmt.Sprintf("A%d", row), fmt.Sprintf("E%d", row), st.sign)
+	f.SetRowHeight(sheet, row, 36)
 	f.SetColWidth(sheet, "A", "A", 16)
-	f.SetColWidth(sheet, "B", "B", 24)
-	f.SetColWidth(sheet, "E", "E", 60)
+	f.SetColWidth(sheet, "B", "B", 26)
+	f.SetColWidth(sheet, "C", "C", 8)
+	f.SetColWidth(sheet, "D", "D", 8)
+	f.SetColWidth(sheet, "E", "E", 58)
+	perfPageSetup(f, sheet)
 	return f, fmt.Sprintf("%s-%s-考核表.xlsx", detail.Evaluation.EvaluateeName, detail.YearMonth), nil
 }
 
@@ -370,12 +442,21 @@ func (s *PerfService) ExportSummary(periodID uint) (*excelize.File, string, erro
 	f := excelize.NewFile()
 	sheet := "汇总表"
 	f.SetSheetName("Sheet1", sheet)
+	st, err := newPerfExportStyles(f)
+	if err != nil {
+		return nil, "", err
+	}
 	f.SetCellValue(sheet, "A1", fmt.Sprintf("%s 考核汇总表", period.Name))
+	f.MergeCell(sheet, "A1", "E1")
+	f.SetCellStyle(sheet, "A1", "E1", st.title)
+	f.SetRowHeight(sheet, 1, 26)
 	headers := []string{"姓名", "岗位", "总分", "等级", "绩效系数"}
 	for i, h := range headers {
 		cell, _ := excelize.CoordinatesToCellName(i+1, 3)
 		f.SetCellValue(sheet, cell, h)
 	}
+	f.SetCellStyle(sheet, "A3", "E3", st.header)
+	f.SetRowHeight(sheet, 3, 20)
 	row := 4
 	for _, e := range evals {
 		f.SetCellValue(sheet, fmt.Sprintf("A%d", row), e.EvaluateeName)
@@ -383,7 +464,16 @@ func (s *PerfService) ExportSummary(periodID uint) (*excelize.File, string, erro
 		f.SetCellValue(sheet, fmt.Sprintf("C%d", row), e.TotalScore)
 		f.SetCellValue(sheet, fmt.Sprintf("D%d", row), e.Grade)
 		f.SetCellValue(sheet, fmt.Sprintf("E%d", row), e.Coefficient)
+		f.SetCellStyle(sheet, fmt.Sprintf("A%d", row), fmt.Sprintf("B%d", row), st.cell)
+		f.SetCellStyle(sheet, fmt.Sprintf("C%d", row), fmt.Sprintf("E%d", row), st.center)
+		f.SetRowHeight(sheet, row, 20)
 		row++
 	}
+	f.SetColWidth(sheet, "A", "A", 14)
+	f.SetColWidth(sheet, "B", "B", 28)
+	f.SetColWidth(sheet, "C", "C", 10)
+	f.SetColWidth(sheet, "D", "D", 10)
+	f.SetColWidth(sheet, "E", "E", 12)
+	perfPageSetup(f, sheet)
 	return f, fmt.Sprintf("%s-汇总表.xlsx", period.Name), nil
 }
