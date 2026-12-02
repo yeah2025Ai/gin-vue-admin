@@ -361,6 +361,26 @@ func (a *PerfApi) GetEvaluationDetail(c *gin.Context) {
 	response.OkWithData(detail, c)
 }
 
+type adjustScoreReq struct {
+	EvaluationID uint    `json:"evaluationId"`
+	ItemID       uint    `json:"itemId"`
+	Score        float64 `json:"score"`
+	Reason       string  `json:"reason"`
+}
+
+func (a *PerfApi) AdjustScore(c *gin.Context) {
+	var req adjustScoreReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	if err := perfService.AdjustScore(utils.GetUserID(c), req.EvaluationID, req.ItemID, req.Score, req.Reason); err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	response.OkWithMessage("已保存", c)
+}
+
 type createAppealReq struct {
 	EvaluationID uint   `json:"evaluationId"`
 	Reason       string `json:"reason"`

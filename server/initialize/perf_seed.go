@@ -212,6 +212,7 @@ var perfAPIList = []struct{ Path, Method, Desc string }{
 	{"/perf/publish", "POST", "绩效-公布周期"},
 	{"/perf/myResults", "GET", "绩效-我的结果"},
 	{"/perf/evaluationDetail", "GET", "绩效-结果明细"},
+	{"/perf/adjustScore", "POST", "绩效-调整分数"},
 	{"/perf/appeal", "POST", "绩效-提交申诉"},
 	{"/perf/appeals", "GET", "绩效-申诉列表"},
 	{"/perf/appeal", "PUT", "绩效-处理申诉"},

@@ -197,3 +197,15 @@ type Appeal struct {
 }
 
 func (Appeal) TableName() string { return "perf_appeals" }
+
+// ScoreAdjustment 人事管理员（Z1）对某被评人某项最终分的手工调整：覆盖自动汇总分，明细/导出/总分均以调整后为准
+type ScoreAdjustment struct {
+	global.GVA_MODEL
+	EvaluationID uint    `json:"evaluationId" gorm:"comment:被评实例ID;uniqueIndex:idx_perf_adj"`
+	ItemID       uint    `json:"itemId" gorm:"comment:指标项ID;uniqueIndex:idx_perf_adj"`
+	Score        float64 `json:"score" gorm:"comment:调整后得分;type:decimal(5,1)"`
+	Reason       string  `json:"reason" gorm:"comment:调整原因;size:255"`
+	UpdatedBy    uint    `json:"updatedBy" gorm:"comment:调整人用户ID"`
+}
+
+func (ScoreAdjustment) TableName() string { return "perf_score_adjustments" }

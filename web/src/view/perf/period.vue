@@ -135,8 +135,17 @@
         <el-table-column align="left" label="一级指标" prop="module" width="110" />
         <el-table-column align="left" label="二级指标" prop="name" min-width="150" />
         <el-table-column align="left" label="满分" prop="maxScore" width="60" />
-        <el-table-column align="left" label="得分" width="80">
-          <template #default="scope">{{ scope.row.finalScore ?? '-' }}</template>
+        <el-table-column align="left" label="得分" width="110">
+          <template #default="scope">
+            {{ scope.row.finalScore ?? '-' }}
+            <el-tag v-if="scope.row.adjusted" size="small" type="warning">已调分</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column align="left" label="调分（人事管理员）" width="220">
+          <template #default="scope">
+            <el-input-number v-model="scope.row.adjustScore" :min="0" :max="scope.row.maxScore" :step="0.5" :precision="1" size="small" style="width: 118px" />
+            <el-button type="primary" size="small" @click="saveAdjust(scope.row)">保存</el-button>
+          </template>
         </el-table-column>
         <el-table-column align="left" label="评语/依据" min-width="200">
           <template #default="scope">
@@ -180,7 +189,7 @@ import {
   getPerfUsers, getPerfTemplates, getPerfParticipants, setPerfParticipants,
   expandPerfPeriod, getPerfPeriodData, savePerfPeriodData, closePerfPeriod, getPerfEvaluations,
   publishPerfPeriod, exportPerfSummary, getPerfAppeals, handlePerfAppeal,
-  getPerfEvaluationDetail, createPerfAppeal, exportPerfPersonal,
+  getPerfEvaluationDetail, adjustPerfScore, createPerfAppeal, exportPerfPersonal,
   copyPerfPeriod, deletePerfPeriod
 } from '@/api/perf'
 
@@ -350,11 +359,23 @@ const handleAppeal = async (row) => {
 const evalDetailVisible = ref(false)
 const evalDetailItems = ref([])
 
+const currentEvalId = ref(0)
 const openEvalDetail = async (row) => {
+  currentEvalId.value = row.ID
   const res = await getPerfEvaluationDetail({ id: row.ID })
   if (res.code === 0) {
-    evalDetailItems.value = res.data.items || []
+    evalDetailItems.value = (res.data.items || []).map((it) => ({ ...it, adjustScore: it.finalScore ?? 0 }))
     evalDetailVisible.value = true
+  }
+}
+
+const saveAdjust = async (row) => {
+  const res = await adjustPerfScore({ evaluationId: currentEvalId.value, itemId: row.itemId, score: row.adjustScore, reason: '' })
+  if (res.code === 0) {
+    ElMessage.success('已保存，总分/等级/系数已重算')
+    await openEvalDetail({ ID: currentEvalId.value })
+    const ev = await getPerfEvaluations({ periodId: currentResultPeriod.value })
+    if (ev.code === 0) evaluations.value = ev.data || []
   }
 }
 

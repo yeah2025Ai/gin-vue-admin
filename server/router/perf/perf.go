@@ -35,6 +35,7 @@ func (r *PerfRouter) InitPerfRouter(Router *gin.RouterGroup) {
 		perfRouter.POST("publish", perfApi.PublishPeriod)
 		perfRouter.GET("myResults", perfApi.GetMyResults)
 		perfRouter.GET("evaluationDetail", perfApi.GetEvaluationDetail)
+		perfRouter.POST("adjustScore", perfApi.AdjustScore)
 		perfRouter.POST("appeal", perfApi.CreateAppeal)
 		perfRouter.GET("appeals", perfApi.GetAppeals)
 		perfRouter.PUT("appeal", perfApi.HandleAppeal)

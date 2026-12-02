@@ -27,6 +27,7 @@ export const autoBindPerfEvaluators = () => service({ url: '/perf/autoBindEvalua
 export const publishPerfPeriod = (data) => service({ url: '/perf/publish', method: 'post', data })
 export const getMyResults = () => service({ url: '/perf/myResults', method: 'get' })
 export const getPerfEvaluationDetail = (params) => service({ url: '/perf/evaluationDetail', method: 'get', params })
+export const adjustPerfScore = (data) => service({ url: '/perf/adjustScore', method: 'post', data })
 export const createPerfAppeal = (data) => service({ url: '/perf/appeal', method: 'post', data })
 export const getPerfAppeals = () => service({ url: '/perf/appeals', method: 'get' })
 export const handlePerfAppeal = (data) => service({ url: '/perf/appeal', method: 'put', data })

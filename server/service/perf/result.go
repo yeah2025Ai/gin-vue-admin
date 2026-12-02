@@ -3,6 +3,7 @@ package perf
 import (
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"time"
 
@@ -38,6 +39,8 @@ type ItemResult struct {
 	ScoreMode    string   `json:"scoreMode"`
 	Anonymous    bool     `json:"anonymous"`
 	FinalScore   *float64 `json:"finalScore"`
+	Adjusted     bool     `json:"adjusted"`
+	AdjustReason string   `json:"adjustReason"`
 	Hidden       bool     `json:"hidden"`
 	Comments     []string `json:"comments"`
 	EvaluatorCnt int      `json:"evaluatorCnt"`
@@ -74,6 +77,12 @@ func (s *PerfService) GetEvaluationDetail(evaluationID, viewerID uint) (Evaluati
 			out.ProjectName = proj.Name
 		}
 	}
+	adjMap := map[uint]perf.ScoreAdjustment{}
+	var adjs []perf.ScoreAdjustment
+	global.GVA_DB.Where("evaluation_id = ?", eval.ID).Find(&adjs)
+	for _, a := range adjs {
+		adjMap[a.ItemID] = a
+	}
 	var items []perf.TemplateItem
 	global.GVA_DB.Where("template_id = ?", eval.TemplateID).Order("sort").Find(&items)
 	for _, item := range items {
@@ -86,6 +95,12 @@ func (s *PerfService) GetEvaluationDetail(evaluationID, viewerID uint) (Evaluati
 				if d.Remark != "" {
 					ir.Comments = []string{d.Remark}
 				}
+			}
+			if a, ok := adjMap[item.ID]; ok {
+				sc := a.Score
+				ir.FinalScore = &sc
+				ir.Adjusted = true
+				ir.AdjustReason = a.Reason
 			}
 			out.Items = append(out.Items, ir)
 			continue
@@ -110,6 +125,12 @@ func (s *PerfService) GetEvaluationDetail(evaluationID, viewerID uint) (Evaluati
 			avg := sum / float64(len(rows))
 			ir.FinalScore = &avg
 		}
+		if a, ok := adjMap[item.ID]; ok {
+			sc := a.Score
+			ir.FinalScore = &sc
+			ir.Adjusted = true
+			ir.AdjustReason = a.Reason
+		}
 		// 匿名保护：非特权查看者（被评人本人）看匿名项时，提交人数<3 不单独出该项；评语打乱顺序且不带评分人
 		if item.Anonymous && !privileged {
 			if ir.EvaluatorCnt < 3 {
@@ -123,6 +144,63 @@ func (s *PerfService) GetEvaluationDetail(evaluationID, viewerID uint) (Evaluati
 		out.Items = append(out.Items, ir)
 	}
 	return out, nil
+}
+
+// ---------- 调分（人事管理员） ----------
+
+// AdjustScore 人事管理员手工调整某被评人某项的最终分并保存，保存后立即重算总分/等级/系数；明细与导出均以调整后为准
+func (s *PerfService) AdjustScore(userID, evaluationID, itemID uint, score float64, reason string) error {
+	if !IsPrivilegedViewer(userID) {
+		return errors.New("只有人事管理员可以调分")
+	}
+	var eval perf.Evaluation
+	if err := global.GVA_DB.First(&eval, evaluationID).Error; err != nil {
+		return err
+	}
+	var period perf.Period
+	if err := global.GVA_DB.First(&period, eval.PeriodID).Error; err != nil {
+		return err
+	}
+	if period.Status != 2 && period.Status != 3 && period.Status != 4 {
+		return errors.New("周期截止后才能调分")
+	}
+	var item perf.TemplateItem
+	if err := global.GVA_DB.First(&item, itemID).Error; err != nil {
+		return err
+	}
+	if item.TemplateID != eval.TemplateID {
+		return errors.New("指标项与被评人不匹配")
+	}
+	if score < 0 || score > item.MaxScore {
+		return errors.New("分数超出该项满分范围")
+	}
+	if math.Abs(score*2-math.Round(score*2)) > 1e-9 {
+		return errors.New("分数步进须为 0.5")
+	}
+	adj := perf.ScoreAdjustment{EvaluationID: evaluationID, ItemID: itemID, Score: score, Reason: reason, UpdatedBy: userID}
+	if err := global.GVA_DB.Where("evaluation_id = ? AND item_id = ?", evaluationID, itemID).FirstOrCreate(&adj).Error; err != nil {
+		return err
+	}
+	if err := global.GVA_DB.Model(&perf.ScoreAdjustment{}).Where("id = ?", adj.ID).Updates(map[string]interface{}{
+		"score": score, "reason": reason, "updated_by": userID,
+	}).Error; err != nil {
+		return err
+	}
+	detail, err := s.GetEvaluationDetail(evaluationID, userID)
+	if err != nil {
+		return err
+	}
+	total := 0.0
+	for _, it := range detail.Items {
+		if it.FinalScore != nil {
+			total += *it.FinalScore
+		}
+	}
+	total = math.Round(total*10) / 10
+	grade, coef := GradeOf(total)
+	return global.GVA_DB.Model(&perf.Evaluation{}).Where("id = ?", evaluationID).Updates(map[string]interface{}{
+		"total_score": total, "grade": grade, "coefficient": coef,
+	}).Error
 }
 
 // ---------- 公布 ----------
