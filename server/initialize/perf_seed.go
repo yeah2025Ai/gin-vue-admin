@@ -159,6 +159,7 @@ func seedPerf() error {
 	if err := syncPerfApis(); err != nil {
 		return err
 	}
+	return syncPerfMenus()
 	global.GVA_LOG.Info("perf seed data synced", zap.Int("templates", len(sf.Templates)))
 	return nil
 }
@@ -192,6 +193,32 @@ func syncPerfApis() error {
 		db.Table("casbin_rule").Where("ptype = ? AND v0 = ? AND v1 = ? AND v2 = ?", "p", "888", a.Path, a.Method).Count(&cnt)
 		if cnt == 0 {
 			if err := db.Table("casbin_rule").Create(rule).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// syncPerfMenus 注册绩效前端菜单并授权给超级管理员（幂等）
+func syncPerfMenus() error {
+	db := global.GVA_DB
+	menus := []system.SysBaseMenu{
+		{Path: "perfTemplate", Name: "perfTemplate", Component: "view/perf/template.vue", Sort: 90, Meta: system.Meta{Title: "绩效模板", Icon: "document"}},
+		{Path: "perfPeriod", Name: "perfPeriod", Component: "view/perf/period.vue", Sort: 91, Meta: system.Meta{Title: "考核周期", Icon: "calendar"}},
+	}
+	for _, m := range menus {
+		menu := m
+		if err := db.Where("name = ?", menu.Name).FirstOrCreate(&menu).Error; err != nil {
+			return err
+		}
+		var cnt int64
+		db.Table("sys_authority_menus").Where("sys_authority_authority_id = ? AND sys_base_menu_id = ?", 888, menu.ID).Count(&cnt)
+		if cnt == 0 {
+			if err := db.Table("sys_authority_menus").Create(map[string]interface{}{
+				"sys_authority_authority_id": 888,
+				"sys_base_menu_id":           menu.ID,
+			}).Error; err != nil {
 				return err
 			}
 		}
