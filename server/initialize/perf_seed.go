@@ -483,15 +483,15 @@ func syncDecemberPeriods() error {
 		if err := db.Where("code = ?", spec.ProjectCode).First(&proj).Error; err != nil {
 			continue
 		}
-		var cnt int64
-		db.Model(&perf.Period{}).Where("project_id = ? AND year_month = ?", proj.ID, "2026-12").Count(&cnt)
-		if cnt > 0 {
-			continue
+		var period perf.Period
+		if err := db.Where("project_id = ? AND year_month = ?", proj.ID, "2026-12").First(&period).Error; err != nil {
+			period = perf.Period{ProjectID: proj.ID, YearMonth: "2026-12", Name: spec.PeriodName, Status: 0}
+			if err := db.Create(&period).Error; err != nil {
+				return err
+			}
 		}
-		period := perf.Period{ProjectID: proj.ID, YearMonth: "2026-12", Name: spec.PeriodName, Status: 0}
-		if err := db.Create(&period).Error; err != nil {
-			return err
-		}
+		// 自愈：清掉指向已删除用户的孤儿名单行（如早期复制周期残留的测试账号名单），再按名单补齐
+		db.Exec("DELETE FROM perf_period_participants WHERE period_id = ? AND user_id NOT IN (SELECT id FROM sys_users WHERE deleted_at IS NULL)", period.ID)
 		for _, m := range spec.Members {
 			var user system.SysUser
 			if err := db.Where("username = ?", m[0]).First(&user).Error; err != nil {
