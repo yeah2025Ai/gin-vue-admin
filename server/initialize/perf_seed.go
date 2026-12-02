@@ -198,6 +198,19 @@ const perfZ1AuthorityID = 1001
 // syncPerfApis 把绩效接口写入 sys_apis 并给超级管理员(888)与人事管理员(1001)加 casbin 策略（幂等）
 func syncPerfApis() error {
 	db := global.GVA_DB
+	// 普通用户(8888)只授予评分动作接口（我的待评/提交评分），保证全员能交分但看不到管理接口
+	taskAPIs := []struct{ Path, Method string }{{"/perf/myAssignments", "GET"}, {"/perf/score", "POST"}}
+	for _, a := range taskAPIs {
+		var cnt int64
+		db.Table("casbin_rule").Where("ptype = ? AND v0 = ? AND v1 = ? AND v2 = ?", "p", "8888", a.Path, a.Method).Count(&cnt)
+		if cnt == 0 {
+			if err := db.Table("casbin_rule").Create(map[string]interface{}{
+				"ptype": "p", "v0": "8888", "v1": a.Path, "v2": a.Method,
+			}).Error; err != nil {
+				return err
+			}
+		}
+	}
 	for _, a := range perfAPIList {
 		api := system.SysApi{Path: a.Path, Method: a.Method, ApiGroup: "绩效考核", Description: a.Desc}
 		if err := db.Where("path = ? AND method = ?", a.Path, a.Method).FirstOrCreate(&api).Error; err != nil {
@@ -232,6 +245,19 @@ func syncPerfMenus() error {
 		menu := m
 		if err := db.Where("name = ?", menu.Name).FirstOrCreate(&menu).Error; err != nil {
 			return err
+		}
+		if menu.Name == "perfMyTasks" {
+			// 我的待评菜单同时授予普通用户(8888)，全员可见
+			var cnt int64
+			db.Table("sys_authority_menus").Where("sys_authority_authority_id = ? AND sys_base_menu_id = ?", 8888, menu.ID).Count(&cnt)
+			if cnt == 0 {
+				if err := db.Table("sys_authority_menus").Create(map[string]interface{}{
+					"sys_authority_authority_id": 8888,
+					"sys_base_menu_id":           menu.ID,
+				}).Error; err != nil {
+					return err
+				}
+			}
 		}
 		for _, roleID := range []uint{888, perfZ1AuthorityID} {
 			var cnt int64

@@ -524,6 +524,14 @@ func (s *PerfService) AutoBindEvaluators() (map[string]int, error) {
 	if err := global.GVA_DB.Where("type IN ?", []string{perf.EvalUsers, perf.EvalCrossUsers}).Find(&evs).Error; err != nil {
 		return nil, err
 	}
+	// 找 Z1 账号（昵称含 Z1 或用户名含 z1）
+	var z1ID uint
+	for _, u := range users {
+		if strings.Contains(u.NickName, "Z1") || strings.Contains(strings.ToLower(u.Username), "z1") {
+			z1ID = u.ID
+			break
+		}
+	}
 	bound, skipped := 0, 0
 	for _, ev := range evs {
 		if len(parseRefIDs(ev.RefIDs)) > 0 {
@@ -550,6 +558,48 @@ func (s *PerfService) AutoBindEvaluators() (map[string]int, error) {
 		}
 		bound++
 	}
-	return map[string]int{"bound": bound, "skipped": skipped}, nil
+	// 第二遍：修正历史种子里把「总部核评」误标为 data_z1 的评分人规则（非数据项的 data_z1 改绑 Z1 账号），
+	// 以及备注里写明直属上级姓名的 superior_role 规则（按昵称改绑具体人）
+	var evs2 []perf.TemplateEvaluator
+	global.GVA_DB.Where("type IN ?", []string{perf.EvalDataZ1, perf.EvalSuperiorRole}).Find(&evs2)
+	fixed := 0
+	for _, ev := range evs2 {
+		if len(parseRefIDs(ev.RefIDs)) > 0 {
+			continue
+		}
+		var item perf.TemplateItem
+		if global.GVA_DB.First(&item, ev.ItemID).Error != nil {
+			continue
+		}
+		if ev.Type == perf.EvalDataZ1 {
+			if item.ScoreMode == perf.ModeDataTier || z1ID == 0 {
+				continue
+			}
+			b, _ := json.Marshal([]uint{z1ID})
+			if err := global.GVA_DB.Model(&perf.TemplateEvaluator{}).Where("id = ?", ev.ID).Updates(map[string]interface{}{"type": perf.EvalUsers, "ref_ids": string(b)}).Error; err == nil {
+				fixed++
+			}
+			continue
+		}
+		// superior_role：备注含用户昵称时改绑该用户
+		var matched []uint
+		for _, u := range users {
+			name := u.NickName
+			if name == "" {
+				name = u.Username
+			}
+			if name != "" && ev.Note != "" && strings.Contains(ev.Note, name) {
+				matched = append(matched, u.ID)
+			}
+		}
+		if len(matched) == 0 {
+			continue
+		}
+		b, _ := json.Marshal(matched)
+		if err := global.GVA_DB.Model(&perf.TemplateEvaluator{}).Where("id = ?", ev.ID).Updates(map[string]interface{}{"type": perf.EvalUsers, "ref_ids": string(b)}).Error; err == nil {
+			fixed++
+		}
+	}
+	return map[string]int{"bound": bound, "skipped": skipped, "fixed": fixed}, nil
 }
 
