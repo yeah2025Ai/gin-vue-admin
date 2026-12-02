@@ -329,7 +329,8 @@ const doPublish = async () => {
 const currentResultPeriod = ref(null)
 
 const downloadSummary = async () => {
-  const blob = await exportPerfSummary({ periodId: currentResultPeriod.value })
+  const res = await exportPerfSummary({ periodId: currentResultPeriod.value })
+  const blob = res && res.data ? res.data : res
   const url = URL.createObjectURL(new Blob([blob], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
   const a = document.createElement('a')
   a.href = url
@@ -380,7 +381,8 @@ const saveAdjust = async (row) => {
 }
 
 const downloadPersonal = async (row) => {
-  const blob = await exportPerfPersonal({ evaluationId: row.ID })
+  const res = await exportPerfPersonal({ evaluationId: row.ID })
+  const blob = res && res.data ? res.data : res
   const url = URL.createObjectURL(new Blob([blob], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
   const a = document.createElement('a')
   a.href = url
