@@ -1,0 +1,23 @@
+package perf
+
+import "github.com/gin-gonic/gin"
+
+type PerfRouter struct{}
+
+func (r *PerfRouter) InitPerfRouter(Router *gin.RouterGroup) {
+	perfRouter := Router.Group("perf")
+	{
+		perfRouter.GET("projects", perfApi.GetProjects)
+		perfRouter.POST("project", perfApi.CreateProject)
+		perfRouter.PUT("project", perfApi.UpdateProject)
+		perfRouter.GET("metrics", perfApi.GetMetrics)
+		perfRouter.GET("templates", perfApi.GetTemplates)
+		perfRouter.GET("template", perfApi.GetTemplateDetail)
+		perfRouter.POST("templateItem", perfApi.CreateTemplateItem)
+		perfRouter.PUT("templateItem", perfApi.UpdateTemplateItem)
+		perfRouter.DELETE("templateItem", perfApi.DeleteTemplateItem)
+		perfRouter.GET("periods", perfApi.GetPeriods)
+		perfRouter.POST("period", perfApi.CreatePeriod)
+		perfRouter.PUT("period", perfApi.UpdatePeriod)
+	}
+}
