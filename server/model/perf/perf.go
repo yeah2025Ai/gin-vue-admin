@@ -22,6 +22,34 @@ type Project struct {
 }
 
 func (Project) TableName() string { return "perf_projects" }
+// Metric 项目级共享数据指标（如华兴的销售目标、GLC 的库存目标、CCB 的站产销方量）
+// 同一项目全员共享同一个分数：档位每月由 Z1 商定后在周期内可调，模板里存的是默认档位
+type Metric struct {
+	global.GVA_MODEL
+	ProjectID    uint   `json:"projectId" gorm:"comment:项目ID;index"`
+	Name         string `json:"name" gorm:"comment:指标名称;size:64"`
+	Unit         string `json:"unit" gorm:"comment:单位（万吨/吨/方）;size:16"`
+	DefaultTiers string `json:"defaultTiers" gorm:"comment:默认档位JSON;type:text"`
+	Sort         int    `json:"sort" gorm:"comment:排序"`
+}
+
+func (Metric) TableName() string { return "perf_metrics" }
+
+// PeriodData 某考核期某共享指标的当月数据（Z1 录入）
+// Tiers 为当月实际执行的档位（从模板默认值带出，Z1 可改）；Score 按当月档位自动算出，同步给全项目所有被评人
+type PeriodData struct {
+	global.GVA_MODEL
+	PeriodID    uint    `json:"periodId" gorm:"comment:考核期ID;index"`
+	MetricID    uint    `json:"metricId" gorm:"comment:共享指标ID;index"`
+	Tiers       string  `json:"tiers" gorm:"comment:当月档位JSON;type:text"`
+	ActualValue float64 `json:"actualValue" gorm:"comment:当月实际值;type:decimal(14,2)"`
+	Score       float64 `json:"score" gorm:"comment:自动算出的共享分;type:decimal(5,1)"`
+	Remark      string  `json:"remark" gorm:"comment:算分依据备注;size:255"`
+	EnteredBy   uint    `json:"enteredBy" gorm:"comment:录入人（Z1）用户ID"`
+}
+
+func (PeriodData) TableName() string { return "perf_period_data" }
+
 
 // Period 考核周期（项目 × 月份）
 // Status: 0草稿 1评分中 2已截止 3校准中 4已公布 5已关闭
@@ -66,6 +94,7 @@ type TemplateItem struct {
 	Name             string  `json:"name" gorm:"comment:二级考核指标;size:128"`
 	MaxScore         float64 `json:"maxScore" gorm:"comment:分值上限;type:decimal(5,1)"`
 	Standard         string  `json:"standard" gorm:"comment:评分标准;type:text"`
+	MetricID         uint    `json:"metricId" gorm:"comment:共享数据指标ID（仅data_tier项）"`
 	ScoreMode        string  `json:"scoreMode" gorm:"comment:评分模式;size:16"`
 	Anonymous        bool    `json:"anonymous" gorm:"comment:是否匿名评分"`
 	EvidenceRequired bool    `json:"evidenceRequired" gorm:"comment:扣分是否必须写事实凭据"`
