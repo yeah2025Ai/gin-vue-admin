@@ -1,0 +1,311 @@
+package perf
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"time"
+
+	"github.com/flipped-aurora/gin-vue-admin/server/global"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/perf"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
+	"github.com/xuri/excelize/v2"
+)
+
+// IsPrivilegedViewer 判断查看者是否为超级管理员(888)或人事管理员 Z1(1001)：仅这两个角色可看匿名评分痕迹
+func IsPrivilegedViewer(userID uint) bool {
+	var u system.SysUser
+	if err := global.GVA_DB.Select("authority_id").First(&u, userID).Error; err != nil {
+		return false
+	}
+	if u.AuthorityId == 888 || u.AuthorityId == perfZ1AuthorityIDConst {
+		return true
+	}
+	var cnt int64
+	global.GVA_DB.Table("sys_user_authority").Where("sys_user_id = ? AND sys_authority_authority_id IN ?", userID, []uint{888, perfZ1AuthorityIDConst}).Count(&cnt)
+	return cnt > 0
+}
+
+const perfZ1AuthorityIDConst = 1001
+
+// ---------- 结果明细 ----------
+
+type ItemResult struct {
+	ItemID       uint     `json:"itemId"`
+	Module       string   `json:"module"`
+	Name         string   `json:"name"`
+	MaxScore     float64  `json:"maxScore"`
+	ScoreMode    string   `json:"scoreMode"`
+	Anonymous    bool     `json:"anonymous"`
+	FinalScore   *float64 `json:"finalScore"`
+	Hidden       bool     `json:"hidden"`
+	Comments     []string `json:"comments"`
+	EvaluatorCnt int      `json:"evaluatorCnt"`
+}
+
+type EvaluationDetail struct {
+	Evaluation    EvaluationView `json:"evaluation"`
+	Items         []ItemResult   `json:"items"`
+	PeriodName    string         `json:"periodName"`
+	ProjectName   string         `json:"projectName"`
+	YearMonth     string         `json:"yearMonth"`
+}
+
+func (s *PerfService) GetEvaluationDetail(evaluationID, viewerID uint) (EvaluationDetail, error) {
+	var out EvaluationDetail
+	var eval perf.Evaluation
+	if err := global.GVA_DB.First(&eval, evaluationID).Error; err != nil {
+		return out, err
+	}
+	// 口径（2026-12-02 用户确认）：员工看不到任何分数，结果明细仅超级管理员与 Z1 可查，公布走线下打印
+	if !IsPrivilegedViewer(viewerID) {
+		return out, errors.New("无权查看考核结果")
+	}
+	privileged := true
+	names := userNameMap()
+	var tpl perf.Template
+	global.GVA_DB.First(&tpl, eval.TemplateID)
+	out.Evaluation = EvaluationView{Evaluation: eval, EvaluateeName: names[eval.UserID], TemplateName: tpl.PositionName}
+	var period perf.Period
+	if global.GVA_DB.First(&period, eval.PeriodID).Error == nil {
+		out.PeriodName, out.YearMonth = period.Name, period.YearMonth
+		var proj perf.Project
+		if global.GVA_DB.First(&proj, period.ProjectID).Error == nil {
+			out.ProjectName = proj.Name
+		}
+	}
+	var items []perf.TemplateItem
+	global.GVA_DB.Where("template_id = ?", eval.TemplateID).Order("sort").Find(&items)
+	for _, item := range items {
+		ir := ItemResult{ItemID: item.ID, Module: item.Module, Name: item.Name, MaxScore: item.MaxScore, ScoreMode: item.ScoreMode, Anonymous: item.Anonymous}
+		if item.ScoreMode == perf.ModeDataTier {
+			var d perf.PeriodData
+			if global.GVA_DB.Where("period_id = ? AND metric_id = ?", eval.PeriodID, item.MetricID).First(&d).Error == nil {
+				sc := d.Score
+				ir.FinalScore = &sc
+				if d.Remark != "" {
+					ir.Comments = []string{d.Remark}
+				}
+			}
+			out.Items = append(out.Items, ir)
+			continue
+		}
+		type scoreRow struct {
+			Score   float64
+			Comment string
+		}
+		var rows []scoreRow
+		global.GVA_DB.Table("perf_scores").Select("perf_scores.score, perf_scores.comment").
+			Joins("JOIN perf_assignments ON perf_assignments.id = perf_scores.assignment_id").
+			Where("perf_assignments.evaluation_id = ? AND perf_assignments.item_id = ?", eval.ID, item.ID).Find(&rows)
+		ir.EvaluatorCnt = len(rows)
+		if len(rows) > 0 {
+			sum := 0.0
+			for _, r := range rows {
+				sum += r.Score
+				if r.Comment != "" {
+					ir.Comments = append(ir.Comments, r.Comment)
+				}
+			}
+			avg := sum / float64(len(rows))
+			ir.FinalScore = &avg
+		}
+		// 匿名保护：非特权查看者（被评人本人）看匿名项时，提交人数<3 不单独出该项；评语打乱顺序且不带评分人
+		if item.Anonymous && !privileged {
+			if ir.EvaluatorCnt < 3 {
+				ir.FinalScore = nil
+				ir.Comments = nil
+				ir.Hidden = true
+			} else {
+				sort.Slice(ir.Comments, func(i, j int) bool { return ir.Comments[i] > ir.Comments[j] })
+			}
+		}
+		out.Items = append(out.Items, ir)
+	}
+	return out, nil
+}
+
+// ---------- 公布 ----------
+
+func (s *PerfService) PublishPeriod(periodID uint) error {
+	var period perf.Period
+	if err := global.GVA_DB.First(&period, periodID).Error; err != nil {
+		return err
+	}
+	if period.Status != 2 && period.Status != 3 {
+		return errors.New("只有已截止/校准中的周期可以公布")
+	}
+	now := time.Now()
+	return global.GVA_DB.Model(&perf.Period{}).Where("id = ?", periodID).Updates(map[string]interface{}{"status": 4, "published_at": now}).Error
+}
+
+// ---------- 我的结果 ----------
+
+type MyResultView struct {
+	EvaluationView
+	PeriodName string `json:"periodName"`
+	YearMonth  string `json:"yearMonth"`
+}
+
+func (s *PerfService) GetMyResults(userID uint) (list []MyResultView, err error) {
+	if !IsPrivilegedViewer(userID) {
+		return nil, errors.New("无权查看考核结果")
+	}
+	var evals []perf.Evaluation
+	if err = global.GVA_DB.Where("user_id = ?", userID).Order("period_id desc").Find(&evals).Error; err != nil {
+		return
+	}
+	names := userNameMap()
+	tplNames := map[uint]string{}
+	var tpls []perf.Template
+	global.GVA_DB.Find(&tpls)
+	for _, t := range tpls {
+		tplNames[t.ID] = t.PositionName
+	}
+	for _, e := range evals {
+		var period perf.Period
+		if global.GVA_DB.First(&period, e.PeriodID).Error != nil || period.Status < 4 {
+			continue // 未公布不展示
+		}
+		list = append(list, MyResultView{
+			EvaluationView: EvaluationView{Evaluation: e, EvaluateeName: names[e.UserID], TemplateName: tplNames[e.TemplateID]},
+			PeriodName:     period.Name, YearMonth: period.YearMonth,
+		})
+	}
+	return
+}
+
+// ---------- 申诉 ----------
+
+// CreateAppeal 由 Z1/超级管理员登记员工的线下申诉（员工本人不在系统内提申诉）
+func (s *PerfService) CreateAppeal(userID, evaluationID uint, reason string) error {
+	if !IsPrivilegedViewer(userID) {
+		return errors.New("只有人事管理员可以登记申诉")
+	}
+	var eval perf.Evaluation
+	if err := global.GVA_DB.First(&eval, evaluationID).Error; err != nil {
+		return err
+	}
+	var period perf.Period
+	if err := global.GVA_DB.First(&period, eval.PeriodID).Error; err != nil {
+		return err
+	}
+	if period.Status < 4 {
+		return errors.New("结果公布后才能申诉")
+	}
+	return global.GVA_DB.Create(&perf.Appeal{EvaluationID: evaluationID, UserID: eval.UserID, Reason: reason, Status: 0}).Error
+}
+
+type AppealView struct {
+	perf.Appeal
+	UserName      string `json:"userName"`
+	EvaluateeName string `json:"evaluateeName"`
+	PeriodName    string `json:"periodName"`
+}
+
+func (s *PerfService) GetAppeals() (list []AppealView, err error) {
+	var appeals []perf.Appeal
+	if err = global.GVA_DB.Order("id desc").Find(&appeals).Error; err != nil {
+		return
+	}
+	names := userNameMap()
+	for _, a := range appeals {
+		v := AppealView{Appeal: a, UserName: names[a.UserID]}
+		var eval perf.Evaluation
+		if global.GVA_DB.First(&eval, a.EvaluationID).Error == nil {
+			v.EvaluateeName = names[eval.UserID]
+			var period perf.Period
+			if global.GVA_DB.First(&period, eval.PeriodID).Error == nil {
+				v.PeriodName = period.Name
+			}
+		}
+		list = append(list, v)
+	}
+	return
+}
+
+func (s *PerfService) HandleAppeal(handlerID, id uint, status int, result string) error {
+	return global.GVA_DB.Model(&perf.Appeal{}).Where("id = ?", id).Updates(map[string]interface{}{
+		"status": status, "result": result, "handler_id": handlerID,
+	}).Error
+}
+
+// ---------- 导出 ----------
+
+func scoreStr(f *float64) string {
+	if f == nil {
+		return "-"
+	}
+	return trimNum(*f)
+}
+
+func (s *PerfService) ExportPersonal(evaluationID, viewerID uint) (*excelize.File, string, error) {
+	detail, err := s.GetEvaluationDetail(evaluationID, viewerID)
+	if err != nil {
+		return nil, "", err
+	}
+	f := excelize.NewFile()
+	sheet := "考核表"
+	f.SetSheetName("Sheet1", sheet)
+	title := fmt.Sprintf("%s %s 绩效考核表", detail.ProjectName, detail.YearMonth)
+	f.SetCellValue(sheet, "A1", title)
+	f.SetCellValue(sheet, "A2", fmt.Sprintf("被评人：%s    岗位：%s    周期：%s", detail.Evaluation.EvaluateeName, detail.Evaluation.TemplateName, detail.PeriodName))
+	headers := []string{"一级指标", "二级指标", "满分", "得分", "评分标准/依据"}
+	for i, h := range headers {
+		cell, _ := excelize.CoordinatesToCellName(i+1, 4)
+		f.SetCellValue(sheet, cell, h)
+	}
+	row := 5
+	for _, it := range detail.Items {
+		f.SetCellValue(sheet, fmt.Sprintf("A%d", row), it.Module)
+		f.SetCellValue(sheet, fmt.Sprintf("B%d", row), it.Name)
+		f.SetCellValue(sheet, fmt.Sprintf("C%d", row), it.MaxScore)
+		f.SetCellValue(sheet, fmt.Sprintf("D%d", row), scoreStr(it.FinalScore))
+		note := ""
+		for _, c := range it.Comments {
+			if note != "" {
+				note += "；"
+			}
+			note += c
+		}
+		f.SetCellValue(sheet, fmt.Sprintf("E%d", row), note)
+		row++
+	}
+	f.SetCellValue(sheet, fmt.Sprintf("A%d", row), fmt.Sprintf("总分：%s    等级：%s    绩效系数：%s", trimNum(detail.Evaluation.TotalScore), detail.Evaluation.Grade, trimNum(detail.Evaluation.Coefficient)))
+	row += 2
+	f.SetCellValue(sheet, fmt.Sprintf("A%d", row), "员工签字：____________    直属上级：____________    总部办公室：____________")
+	f.SetColWidth(sheet, "A", "A", 16)
+	f.SetColWidth(sheet, "B", "B", 24)
+	f.SetColWidth(sheet, "E", "E", 60)
+	return f, fmt.Sprintf("%s-%s-考核表.xlsx", detail.Evaluation.EvaluateeName, detail.YearMonth), nil
+}
+
+func (s *PerfService) ExportSummary(periodID uint) (*excelize.File, string, error) {
+	var period perf.Period
+	if err := global.GVA_DB.First(&period, periodID).Error; err != nil {
+		return nil, "", err
+	}
+	evals, err := s.GetEvaluations(periodID)
+	if err != nil {
+		return nil, "", err
+	}
+	f := excelize.NewFile()
+	sheet := "汇总表"
+	f.SetSheetName("Sheet1", sheet)
+	f.SetCellValue(sheet, "A1", fmt.Sprintf("%s 考核汇总表", period.Name))
+	headers := []string{"姓名", "岗位", "总分", "等级", "绩效系数"}
+	for i, h := range headers {
+		cell, _ := excelize.CoordinatesToCellName(i+1, 3)
+		f.SetCellValue(sheet, cell, h)
+	}
+	row := 4
+	for _, e := range evals {
+		f.SetCellValue(sheet, fmt.Sprintf("A%d", row), e.EvaluateeName)
+		f.SetCellValue(sheet, fmt.Sprintf("B%d", row), e.TemplateName)
+		f.SetCellValue(sheet, fmt.Sprintf("C%d", row), e.TotalScore)
+		f.SetCellValue(sheet, fmt.Sprintf("D%d", row), e.Grade)
+		f.SetCellValue(sheet, fmt.Sprintf("E%d", row), e.Coefficient)
+		row++
+	}
+	return f, fmt.Sprintf("%s-汇总表.xlsx", period.Name), nil
+}

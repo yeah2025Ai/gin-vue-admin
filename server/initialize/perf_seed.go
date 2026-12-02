@@ -190,6 +190,14 @@ var perfAPIList = []struct{ Path, Method, Desc string }{
 	{"/perf/evaluations", "GET", "绩效-周期结果"},
 	{"/perf/evaluator", "PUT", "绩效-绑定评分人"},
 	{"/perf/autoBindEvaluators", "POST", "绩效-自动绑定评分人"},
+	{"/perf/publish", "POST", "绩效-公布周期"},
+	{"/perf/myResults", "GET", "绩效-我的结果"},
+	{"/perf/evaluationDetail", "GET", "绩效-结果明细"},
+	{"/perf/appeal", "POST", "绩效-提交申诉"},
+	{"/perf/appeals", "GET", "绩效-申诉列表"},
+	{"/perf/appeal", "PUT", "绩效-处理申诉"},
+	{"/perf/exportPersonal", "GET", "绩效-导出个人表"},
+	{"/perf/exportSummary", "GET", "绩效-导出汇总表"},
 }
 
 // perfZ1AuthorityID 人事管理员（Z1）角色ID：与超级管理员一起，是仅有的两个能看匿名评分痕迹的角色

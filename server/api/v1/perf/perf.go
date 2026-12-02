@@ -328,3 +328,105 @@ func (a *PerfApi) AutoBindEvaluators(c *gin.Context) {
 	}
 	response.OkWithData(stats, c)
 }
+
+func (a *PerfApi) PublishPeriod(c *gin.Context) {
+	var req periodIDReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	if err := perfService.PublishPeriod(req.PeriodID); err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	response.OkWithMessage("已公布", c)
+}
+
+func (a *PerfApi) GetMyResults(c *gin.Context) {
+	list, err := perfService.GetMyResults(utils.GetUserID(c))
+	if err != nil {
+		response.FailWithMessage("获取失败", c)
+		return
+	}
+	response.OkWithData(list, c)
+}
+
+func (a *PerfApi) GetEvaluationDetail(c *gin.Context) {
+	id, _ := strconv.Atoi(c.Query("id"))
+	detail, err := perfService.GetEvaluationDetail(uint(id), utils.GetUserID(c))
+	if err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	response.OkWithData(detail, c)
+}
+
+type createAppealReq struct {
+	EvaluationID uint   `json:"evaluationId"`
+	Reason       string `json:"reason"`
+}
+
+func (a *PerfApi) CreateAppeal(c *gin.Context) {
+	var req createAppealReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	if err := perfService.CreateAppeal(utils.GetUserID(c), req.EvaluationID, req.Reason); err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	response.OkWithMessage("申诉已提交", c)
+}
+
+func (a *PerfApi) GetAppeals(c *gin.Context) {
+	list, err := perfService.GetAppeals()
+	if err != nil {
+		response.FailWithMessage("获取失败", c)
+		return
+	}
+	response.OkWithData(list, c)
+}
+
+type handleAppealReq struct {
+	ID     uint   `json:"id"`
+	Status int    `json:"status"`
+	Result string `json:"result"`
+}
+
+func (a *PerfApi) HandleAppeal(c *gin.Context) {
+	var req handleAppealReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	if err := perfService.HandleAppeal(utils.GetUserID(c), req.ID, req.Status, req.Result); err != nil {
+		response.FailWithMessage("处理失败", c)
+		return
+	}
+	response.OkWithMessage("已处理", c)
+}
+
+func (a *PerfApi) ExportPersonal(c *gin.Context) {
+	id, _ := strconv.Atoi(c.Query("evaluationId"))
+	f, _, err := perfService.ExportPersonal(uint(id), utils.GetUserID(c))
+	if err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	c.Header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+	c.Header("Content-Disposition", "attachment; filename=personal.xlsx")
+	_ = f.Write(c.Writer)
+}
+
+func (a *PerfApi) ExportSummary(c *gin.Context) {
+	pid, _ := strconv.Atoi(c.Query("periodId"))
+	f, _, err := perfService.ExportSummary(uint(pid))
+	if err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	c.Header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+	c.Header("Content-Disposition", "attachment; filename=summary.xlsx")
+	_ = f.Write(c.Writer)
+}

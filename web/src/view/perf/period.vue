@@ -107,14 +107,58 @@
     </el-dialog>
 
     <el-drawer v-model="resultVisible" title="周期结果汇总" size="55%">
+      <div style="margin-bottom: 12px">
+        <el-button type="primary" size="small" @click="doPublish">公布结果</el-button>
+        <el-button size="small" @click="downloadSummary">导出汇总表</el-button>
+        <el-button size="small" @click="openAppeals">申诉处理</el-button>
+      </div>
       <el-table :data="evaluations" style="width: 100%">
         <el-table-column align="left" label="被评人" prop="evaluateeName" width="120" />
         <el-table-column align="left" label="岗位" prop="templateName" min-width="150" />
         <el-table-column align="left" label="总分" prop="totalScore" width="80" />
         <el-table-column align="left" label="等级" prop="grade" width="90" />
         <el-table-column align="left" label="绩效系数" prop="coefficient" width="90" />
+        <el-table-column align="left" label="操作" min-width="200">
+          <template #default="scope">
+            <el-button type="primary" link @click="openEvalDetail(scope.row)">明细</el-button>
+            <el-button type="primary" link @click="downloadPersonal(scope.row)">导出个人表</el-button>
+            <el-button type="warning" link @click="registerAppeal(scope.row)">登记申诉</el-button>
+          </template>
+        </el-table-column>
       </el-table>
     </el-drawer>
+
+    <el-drawer v-model="evalDetailVisible" title="考核明细（仅管理员可见）" size="55%">
+      <el-table :data="evalDetailItems" style="width: 100%">
+        <el-table-column align="left" label="一级指标" prop="module" width="110" />
+        <el-table-column align="left" label="二级指标" prop="name" min-width="150" />
+        <el-table-column align="left" label="满分" prop="maxScore" width="60" />
+        <el-table-column align="left" label="得分" width="80">
+          <template #default="scope">{{ scope.row.finalScore ?? '-' }}</template>
+        </el-table-column>
+        <el-table-column align="left" label="评语/依据" min-width="200">
+          <template #default="scope">
+            <div v-for="(cmt, i) in scope.row.comments || []" :key="i">{{ cmt }}</div>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-drawer>
+
+    <el-dialog v-model="appealVisible" title="申诉处理（总部办公室）" width="680px">
+      <el-table :data="appeals" style="width: 100%">
+        <el-table-column align="left" label="周期" prop="periodName" width="170" />
+        <el-table-column align="left" label="申诉人" prop="userName" width="100" />
+        <el-table-column align="left" label="理由" prop="reason" min-width="180" />
+        <el-table-column align="left" label="状态" width="90">
+          <template #default="scope">{{ ['待处理', '已处理（维持）', '已处理（修正）'][scope.row.status] }}</template>
+        </el-table-column>
+        <el-table-column align="left" label="操作" width="90">
+          <template #default="scope">
+            <el-button v-if="scope.row.status === 0" type="primary" link @click="handleAppeal(scope.row)">处理</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-dialog>
 
     <el-dialog v-model="pendingVisible" title="未交名单（关周期被拦截）" width="560px">
       <el-table :data="pendingList" style="width: 100%">
@@ -132,7 +176,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   getPerfProjects, getPerfPeriods, createPerfPeriod, updatePerfPeriod,
   getPerfUsers, getPerfTemplates, getPerfParticipants, setPerfParticipants,
-  expandPerfPeriod, getPerfPeriodData, savePerfPeriodData, closePerfPeriod, getPerfEvaluations
+  expandPerfPeriod, getPerfPeriodData, savePerfPeriodData, closePerfPeriod, getPerfEvaluations,
+  publishPerfPeriod, exportPerfSummary, getPerfAppeals, handlePerfAppeal,
+  getPerfEvaluationDetail, createPerfAppeal, exportPerfPersonal
 } from '@/api/perf'
 
 defineOptions({ name: 'PerfPeriod' })
@@ -249,11 +295,81 @@ const saveData = async (row) => {
 }
 
 const openResults = async (row) => {
+  currentResultPeriod.value = row.ID
   const res = await getPerfEvaluations({ periodId: row.ID })
   if (res.code === 0) {
     evaluations.value = res.data || []
     resultVisible.value = true
   }
+}
+
+const appeals = ref([])
+const appealVisible = ref(false)
+
+const doPublish = async () => {
+  const res = await publishPerfPeriod({ periodId: currentResultPeriod.value })
+  if (res.code === 0) {
+    ElMessage.success('已公布，被评人可在「我的结果」查看')
+    await loadPeriods()
+  }
+}
+
+const currentResultPeriod = ref(null)
+
+const downloadSummary = async () => {
+  const blob = await exportPerfSummary({ periodId: currentResultPeriod.value })
+  const url = URL.createObjectURL(new Blob([blob], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = '考核汇总表.xlsx'
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+const openAppeals = async () => {
+  const res = await getPerfAppeals()
+  if (res.code === 0) {
+    appeals.value = res.data || []
+    appealVisible.value = true
+  }
+}
+
+const handleAppeal = async (row) => {
+  const { value } = await ElMessageBox.prompt('处理结果（维持原分填维持；修正请写明修正后总分与原因，改分请同步在结果中调整）', '处理申诉', { confirmButtonText: '维持原结果', cancelButtonText: '取消' }).catch(() => ({ value: null }))
+  if (value === null) return
+  const res = await handlePerfAppeal({ id: row.ID, status: 1, result: value || '维持原结果' })
+  if (res.code === 0) {
+    ElMessage.success('已处理')
+    await openAppeals()
+  }
+}
+
+const evalDetailVisible = ref(false)
+const evalDetailItems = ref([])
+
+const openEvalDetail = async (row) => {
+  const res = await getPerfEvaluationDetail({ id: row.ID })
+  if (res.code === 0) {
+    evalDetailItems.value = res.data.items || []
+    evalDetailVisible.value = true
+  }
+}
+
+const downloadPersonal = async (row) => {
+  const blob = await exportPerfPersonal({ evaluationId: row.ID })
+  const url = URL.createObjectURL(new Blob([blob], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${row.evaluateeName || '个人'}-考核表.xlsx`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+const registerAppeal = async (row) => {
+  const { value } = await ElMessageBox.prompt(`为 ${row.evaluateeName} 登记线下申诉理由`, '登记申诉', { confirmButtonText: '提交', cancelButtonText: '取消' }).catch(() => ({ value: null }))
+  if (!value) return
+  const res = await createPerfAppeal({ evaluationId: row.ID, reason: value })
+  if (res.code === 0) ElMessage.success('申诉已登记，可在申诉处理中跟进')
 }
 
 const doClose = async (row) => {
