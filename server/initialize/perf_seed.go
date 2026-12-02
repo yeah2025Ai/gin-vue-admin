@@ -169,7 +169,10 @@ func seedPerf() error {
 	if err := syncPerfRoster(); err != nil {
 		return err
 	}
-	return syncDecemberPeriods()
+	if err := syncDecemberPeriods(); err != nil {
+		return err
+	}
+	return fixEvaluatorBindings()
 	global.GVA_LOG.Info("perf seed data synced", zap.Int("templates", len(sf.Templates)))
 	return nil
 }
@@ -505,6 +508,81 @@ func syncDecemberPeriods() error {
 			if err := db.Where("period_id = ? AND user_id = ?", period.ID, user.ID).FirstOrCreate(&part).Error; err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// fixEvaluatorBindings 清理评分人绑定中的失效账号：已删除用户的 ID 从 refIds 中移除；
+// 已删测试账号 kuangzhang（原昵称「矿长」，曾被自动绑定到各矿模板）按项目改绑现任矿长（华兴→张荣扬、GLC→牟朝云）
+func fixEvaluatorBindings() error {
+	db := global.GVA_DB
+	var alive []uint
+	if err := db.Model(&system.SysUser{}).Pluck("id", &alive).Error; err != nil {
+		return err
+	}
+	aliveSet := make(map[uint]bool, len(alive))
+	for _, id := range alive {
+		aliveSet[id] = true
+	}
+	var projects []perf.Project
+	db.Find(&projects)
+	projCode := make(map[uint]string)
+	for _, p := range projects {
+		projCode[p.ID] = p.Code
+	}
+	var templates []perf.Template
+	db.Find(&templates)
+	tplProj := make(map[uint]string)
+	for _, t := range templates {
+		tplProj[t.ID] = projCode[t.ProjectID]
+	}
+	var items []perf.TemplateItem
+	db.Find(&items)
+	itemProj := make(map[uint]string)
+	for _, it := range items {
+		itemProj[it.ID] = tplProj[it.TemplateID]
+	}
+	succID := make(map[string]uint)
+	for code, username := range map[string]string{"HUAXING": "zhangrongyang", "GLC": "mouchaoyun"} {
+		var u system.SysUser
+		if err := db.Where("username = ?", username).First(&u).Error; err == nil {
+			succID[code] = u.ID
+		}
+	}
+	var evals []perf.TemplateEvaluator
+	db.Find(&evals)
+	for _, ev := range evals {
+		if ev.RefIDs == "" {
+			continue
+		}
+		var ids []uint
+		if err := json.Unmarshal([]byte(ev.RefIDs), &ids); err != nil {
+			continue
+		}
+		out := make([]uint, 0, len(ids))
+		changed := false
+		for _, id := range ids {
+			if aliveSet[id] {
+				out = append(out, id)
+				continue
+			}
+			changed = true
+			if sid, ok := succID[itemProj[ev.ItemID]]; ok {
+				dup := false
+				for _, o := range out {
+					if o == sid {
+						dup = true
+					}
+				}
+				if !dup {
+					out = append(out, sid)
+				}
+			}
+		}
+		if changed {
+			b, _ := json.Marshal(out)
+			db.Model(&perf.TemplateEvaluator{}).Where("id = ?", ev.ID).Update("ref_ids", string(b))
 		}
 	}
 	return nil
