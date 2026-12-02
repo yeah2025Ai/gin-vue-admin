@@ -3,6 +3,7 @@ package initialize
 import (
 	_ "embed"
 	"encoding/json"
+	"strings"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/perf"
@@ -172,7 +173,10 @@ func seedPerf() error {
 	if err := syncDecemberPeriods(); err != nil {
 		return err
 	}
-	return fixEvaluatorBindings()
+	if err := fixEvaluatorBindings(); err != nil {
+		return err
+	}
+	return applyConfirmedBindings()
 	global.GVA_LOG.Info("perf seed data synced", zap.Int("templates", len(sf.Templates)))
 	return nil
 }
@@ -584,6 +588,63 @@ func fixEvaluatorBindings() error {
 			b, _ := json.Marshal(out)
 			db.Model(&perf.TemplateEvaluator{}).Where("id = ?", ev.ID).Update("ref_ids", string(b))
 		}
+	}
+	return nil
+}
+
+// applyConfirmedBindings 按用户 2026-12-02 确认的映射，把备注明确、仍为空的 users/cross_users 评分人槽位一次绑好（只填空槽，不覆盖已有绑定）
+func applyConfirmedBindings() error {
+	db := global.GVA_DB
+	ids := make(map[string]uint)
+	for _, username := range []string{"caoquanwei", "zhuguangbing", "liuzong", "aone", "xianghao", "wuzhenbao", "liweican", "zhouwenjie", "zhangzike", "z1renshi"} {
+		var u system.SysUser
+		if err := db.Where("username = ?", username).First(&u).Error; err == nil {
+			ids[username] = u.ID
+		}
+	}
+	pick := func(names ...string) []uint {
+		out := make([]uint, 0, len(names))
+		for _, n := range names {
+			if id, ok := ids[n]; ok {
+				out = append(out, id)
+			}
+		}
+		return out
+	}
+	targetFor := func(note string) []uint {
+		switch {
+		case strings.Contains(note, "华兴矿、GLC"):
+			return pick("caoquanwei", "zhuguangbing") // 跨矿评分：两矿项目经理（用户确认）
+		case strings.Contains(note, "GLC项目经理"):
+			return pick("zhuguangbing")
+		case strings.Contains(note, "实验室实习主任"):
+			return pick("wuzhenbao")
+		case strings.Contains(note, "实验室主任"), strings.Contains(note, "实验室"):
+			return pick("liweican")
+		case strings.Contains(note, "销售"):
+			return pick("liuzong", "aone", "xianghao") // 销售3个号（用户确认）
+		case strings.Contains(note, "CCB财务"):
+			return pick("zhouwenjie")
+		case strings.Contains(note, "生产线"):
+			return pick("zhangzike")
+		case strings.Contains(note, "总部检查"):
+			return pick("z1renshi")
+		}
+		return nil
+	}
+	var evals []perf.TemplateEvaluator
+	db.Where("type IN ?", []string{"users", "cross_users"}).Find(&evals)
+	for _, ev := range evals {
+		trimmed := strings.TrimSpace(ev.RefIDs)
+		if trimmed != "" && trimmed != "[]" {
+			continue
+		}
+		target := targetFor(ev.Note)
+		if len(target) == 0 {
+			continue
+		}
+		b, _ := json.Marshal(target)
+		db.Model(&perf.TemplateEvaluator{}).Where("id = ?", ev.ID).Update("ref_ids", string(b))
 	}
 	return nil
 }
