@@ -714,6 +714,8 @@ func (s *PerfService) FillTestData(operatorID, periodID uint) (map[string]int, e
 			var sc perf.Score
 			err := tx.Where("assignment_id = ?", a.ID).First(&sc).Error
 			if err == gorm.ErrRecordNotFound {
+				// 清掉可能残留的软删行，避免唯一索引冲突
+				tx.Unscoped().Where("assignment_id = ?", a.ID).Delete(&perf.Score{})
 				sc = perf.Score{AssignmentID: a.ID, EvaluatorID: a.EvaluatorID, Score: scoreVal, Comment: testComment}
 				if err := tx.Create(&sc).Error; err != nil {
 					return err
@@ -777,7 +779,8 @@ func (s *PerfService) ClearTestData(operatorID, periodID uint) (map[string]int, 
 		var assignIDs []uint
 		tx.Model(&perf.Assignment{}).Where("period_id = ?", periodID).Pluck("id", &assignIDs)
 		if len(assignIDs) > 0 {
-			res := tx.Where("assignment_id IN ?", assignIDs).Delete(&perf.Score{})
+			// 必须硬删：Score 对 assignment_id 有唯一索引，软删残行会挡住清除后的再次填充
+			res := tx.Unscoped().Where("assignment_id IN ?", assignIDs).Delete(&perf.Score{})
 			stats["clearedScores"] = int(res.RowsAffected)
 			if err := tx.Model(&perf.Assignment{}).Where("period_id = ?", periodID).Updates(map[string]interface{}{"status": 0, "submitted_at": nil}).Error; err != nil {
 				return err
