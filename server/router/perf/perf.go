@@ -30,6 +30,8 @@ func (r *PerfRouter) InitPerfRouter(Router *gin.RouterGroup) {
 		perfRouter.GET("periodData", perfApi.GetPeriodData)
 		perfRouter.POST("periodData", perfApi.SavePeriodData)
 		perfRouter.POST("closePeriod", perfApi.ClosePeriod)
+		perfRouter.POST("fillTestData", perfApi.FillTestData)
+		perfRouter.POST("clearTestData", perfApi.ClearTestData)
 		perfRouter.GET("evaluations", perfApi.GetEvaluations)
 		perfRouter.PUT("evaluator", perfApi.UpdateEvaluator)
 		perfRouter.POST("publish", perfApi.PublishPeriod)

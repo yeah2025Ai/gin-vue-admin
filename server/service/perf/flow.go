@@ -665,3 +665,130 @@ func (s *PerfService) DeletePeriod(periodID uint) error {
 	db.Where("period_id = ?", periodID).Delete(&perf.Evaluation{})
 	return db.Delete(&p).Error
 }
+
+// ---------- 测试数据一键填充/清除（仅人事管理员，周期须为评分中） ----------
+
+// FillTestData 为周期内所有未提交的评分任务填充测试分数（满分，个别按任务ID小幅扣减），
+// 并为尚未录入的共享指标填入中间档实际值；已由真人提交/录入的不动。
+func (s *PerfService) FillTestData(operatorID, periodID uint) (map[string]int, error) {
+	if !IsPrivilegedViewer(operatorID) {
+		return nil, errors.New("仅人事管理员可填充测试数据")
+	}
+	var period perf.Period
+	if err := global.GVA_DB.First(&period, periodID).Error; err != nil {
+		return nil, err
+	}
+	if period.Status != 1 {
+		return nil, errors.New("仅评分中状态的周期可填充测试数据")
+	}
+	stats := map[string]int{"filledAssignments": 0, "skippedAssignments": 0, "filledMetrics": 0}
+	var asgs []perf.Assignment
+	if err := global.GVA_DB.Where("period_id = ?", periodID).Find(&asgs).Error; err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	err := global.GVA_DB.Transaction(func(tx *gorm.DB) error {
+		for _, a := range asgs {
+			if a.Status == 1 {
+				stats["skippedAssignments"]++
+				continue
+			}
+			var item perf.TemplateItem
+			if err := tx.First(&item, a.ItemID).Error; err != nil {
+				return err
+			}
+			scoreVal := 0.0
+			if item.MaxScore > 0 {
+				scoreVal = item.MaxScore
+				switch {
+				case a.ID%7 == 0:
+					scoreVal -= 1
+				case a.ID%3 == 0:
+					scoreVal -= 0.5
+				}
+				if scoreVal < 0 {
+					scoreVal = 0
+				}
+			}
+			const testComment = "测试数据（一键填充）"
+			var sc perf.Score
+			err := tx.Where("assignment_id = ?", a.ID).First(&sc).Error
+			if err == gorm.ErrRecordNotFound {
+				sc = perf.Score{AssignmentID: a.ID, EvaluatorID: a.EvaluatorID, Score: scoreVal, Comment: testComment}
+				if err := tx.Create(&sc).Error; err != nil {
+					return err
+				}
+			} else if err != nil {
+				return err
+			} else {
+				if err := tx.Model(&sc).Updates(map[string]interface{}{"score": scoreVal, "comment": testComment}).Error; err != nil {
+					return err
+				}
+			}
+			if err := tx.Model(&perf.Assignment{}).Where("id = ?", a.ID).Updates(map[string]interface{}{"status": 1, "submitted_at": now}).Error; err != nil {
+				return err
+			}
+			stats["filledAssignments"]++
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	// 共享指标：未录入（无备注）的填中间档实际值；已有录入备注的不动
+	var metrics []perf.Metric
+	global.GVA_DB.Where("project_id = ?", period.ProjectID).Order("sort").Find(&metrics)
+	for _, m := range metrics {
+		var d perf.PeriodData
+		derr := global.GVA_DB.Where("period_id = ? AND metric_id = ?", periodID, m.ID).First(&d).Error
+		if derr == nil && d.Remark != "" {
+			continue
+		}
+		tiersJSON := m.DefaultTiers
+		if derr == nil && d.Tiers != "" {
+			tiersJSON = d.Tiers
+		}
+		var tiers []Tier
+		if json.Unmarshal([]byte(tiersJSON), &tiers) != nil || len(tiers) == 0 {
+			continue
+		}
+		mid := tiers[len(tiers)/2]
+		if _, err := s.SavePeriodData(operatorID, periodID, m.ID, mid.Min, tiersJSON, ""); err == nil {
+			stats["filledMetrics"]++
+		}
+	}
+	return stats, nil
+}
+
+// ClearTestData 清除周期内全部已提交评分与周期数据，回到刚展开状态（周期须为评分中）。
+func (s *PerfService) ClearTestData(operatorID, periodID uint) (map[string]int, error) {
+	if !IsPrivilegedViewer(operatorID) {
+		return nil, errors.New("仅人事管理员可清除测试数据")
+	}
+	var period perf.Period
+	if err := global.GVA_DB.First(&period, periodID).Error; err != nil {
+		return nil, err
+	}
+	if period.Status != 1 {
+		return nil, errors.New("仅评分中状态的周期可清除（已关周期请走删除）")
+	}
+	stats := map[string]int{"clearedScores": 0, "clearedData": 0}
+	err := global.GVA_DB.Transaction(func(tx *gorm.DB) error {
+		var assignIDs []uint
+		tx.Model(&perf.Assignment{}).Where("period_id = ?", periodID).Pluck("id", &assignIDs)
+		if len(assignIDs) > 0 {
+			res := tx.Where("assignment_id IN ?", assignIDs).Delete(&perf.Score{})
+			stats["clearedScores"] = int(res.RowsAffected)
+			if err := tx.Model(&perf.Assignment{}).Where("period_id = ?", periodID).Updates(map[string]interface{}{"status": 0, "submitted_at": nil}).Error; err != nil {
+				return err
+			}
+		}
+		res := tx.Where("period_id = ?", periodID).Delete(&perf.PeriodData{})
+		stats["clearedData"] = int(res.RowsAffected)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return stats, nil
+}

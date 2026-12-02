@@ -26,6 +26,8 @@
             <el-button type="primary" link @click="openCopy(scope.row)">复制</el-button>
             <el-button v-if="scope.row.status < 4" type="danger" link @click="doDelete(scope.row)">删除</el-button>
             <el-button type="danger" link @click="doClose(scope.row)">关周期</el-button>
+            <el-button v-if="scope.row.status === 1" type="warning" link @click="doFillTest(scope.row)">填充测试数据</el-button>
+            <el-button v-if="scope.row.status === 1" type="warning" link @click="doClearTest(scope.row)">清除测试数据</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -190,7 +192,7 @@ import {
   expandPerfPeriod, getPerfPeriodData, savePerfPeriodData, closePerfPeriod, getPerfEvaluations,
   publishPerfPeriod, exportPerfSummary, getPerfAppeals, handlePerfAppeal,
   getPerfEvaluationDetail, adjustPerfScore, createPerfAppeal, exportPerfPersonal,
-  copyPerfPeriod, deletePerfPeriod
+  copyPerfPeriod, deletePerfPeriod, fillPerfTestData, clearPerfTestData
 } from '@/api/perf'
 
 defineOptions({ name: 'PerfPeriod' })
@@ -430,6 +432,28 @@ const doClose = async (row) => {
   } else if (res.data && res.data.length) {
     pendingList.value = res.data
     pendingVisible.value = true
+  }
+}
+
+const doFillTest = async (row) => {
+  try {
+    await ElMessageBox.confirm(`确认为「${row.name}」一键填充测试数据？所有未提交的评分任务将被填为测试分数（接近满分），未录入的共享指标填中间档。已由真人提交的不受影响。仅供测试，正式评分请勿使用。`, '填充测试数据', { type: 'warning' })
+  } catch { return }
+  const res = await fillPerfTestData({ periodId: row.ID })
+  if (res.code === 0) {
+    const d = res.data || {}
+    ElMessage.success(`已填充：评分任务 ${d.filledAssignments || 0} 条（跳过已提交 ${d.skippedAssignments || 0} 条），共享指标 ${d.filledMetrics || 0} 个`)
+  }
+}
+
+const doClearTest = async (row) => {
+  try {
+    await ElMessageBox.confirm(`确认清除「${row.name}」的全部已提交评分与数据录入？周期将回到刚展开状态，此操作不可恢复。`, '清除测试数据', { type: 'error' })
+  } catch { return }
+  const res = await clearPerfTestData({ periodId: row.ID })
+  if (res.code === 0) {
+    const d = res.data || {}
+    ElMessage.success(`已清除：评分 ${d.clearedScores || 0} 条，数据录入 ${d.clearedData || 0} 条`)
   }
 }
 

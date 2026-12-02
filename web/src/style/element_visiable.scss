@@ -136,3 +136,8 @@ html.dark {
   --el-fill-color-light: rgb(15, 23, 42);
   --el-fill-color: rgb(15, 23, 42);
 }
+
+/* 隐藏构建注入的右下角版权悬浮标（2026-12-03，按用户要求） */
+div[data-gva-vite="attribution"] {
+  display: none !important;
+}

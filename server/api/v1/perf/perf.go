@@ -381,6 +381,34 @@ func (a *PerfApi) AdjustScore(c *gin.Context) {
 	response.OkWithMessage("已保存", c)
 }
 
+func (a *PerfApi) FillTestData(c *gin.Context) {
+	var req periodIDReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	stats, err := perfService.FillTestData(utils.GetUserID(c), req.PeriodID)
+	if err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	response.OkWithData(stats, c)
+}
+
+func (a *PerfApi) ClearTestData(c *gin.Context) {
+	var req periodIDReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	stats, err := perfService.ClearTestData(utils.GetUserID(c), req.PeriodID)
+	if err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	response.OkWithData(stats, c)
+}
+
 type createAppealReq struct {
 	EvaluationID uint   `json:"evaluationId"`
 	Reason       string `json:"reason"`
