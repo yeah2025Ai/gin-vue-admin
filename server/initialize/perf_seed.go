@@ -216,6 +216,7 @@ func syncPerfMenus() error {
 	menus := []system.SysBaseMenu{
 		{Path: "perfTemplate", Name: "perfTemplate", Component: "view/perf/template.vue", Sort: 90, Meta: system.Meta{Title: "绩效模板", Icon: "document"}},
 		{Path: "perfPeriod", Name: "perfPeriod", Component: "view/perf/period.vue", Sort: 91, Meta: system.Meta{Title: "考核周期", Icon: "calendar"}},
+		{Path: "perfMyTasks", Name: "perfMyTasks", Component: "view/perf/myTasks.vue", Sort: 92, Meta: system.Meta{Title: "我的待评", Icon: "edit-pen"}},
 	}
 	for _, m := range menus {
 		menu := m
