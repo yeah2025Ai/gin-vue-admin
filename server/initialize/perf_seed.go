@@ -164,7 +164,7 @@ func seedPerf() error {
 	if err := syncPerfMenus(); err != nil {
 		return err
 	}
-	return syncPerfTestUsers()
+	return syncPerfRoster()
 	global.GVA_LOG.Info("perf seed data synced", zap.Int("templates", len(sf.Templates)))
 	return nil
 }
@@ -381,33 +381,59 @@ func syncPerfMenus() error {
 	return nil
 }
 
-// perfTestUsers 岗位测试账号（脚本注入，幂等）：三项目 20 个岗位各一个，密码统一 123456，角色 HX(1122)
-var perfTestUsers = []struct{ Username, Nick string }{
-	{"hx_xmjl", "华兴项目经理"}, {"hx_kz", "华兴矿长"}, {"hx_pbkj", "华兴磅房会计"}, {"hx_bpg", "华兴爆破工"},
-	{"hx_jxgl", "华兴机械管理员"}, {"hx_jxg", "华兴机修工"}, {"hx_kgy", "华兴库管员"}, {"hx_scx", "华兴生产线维保"},
-	{"glc_xmjl", "GLC项目经理"}, {"glc_kz", "GLC矿长"}, {"glc_pbkj", "GLC磅房会计"}, {"glc_jxgl", "GLC机械管理员"}, {"glc_scx", "GLC生产线维保"},
-	{"ccb_zz", "CCB站长"}, {"ccb_bsg", "CCB泵送工"}, {"ccb_syszr", "CCB实验室主任"}, {"ccb_qxg", "CCB汽修工"},
-	{"ccb_dg", "CCB电工"}, {"ccb_scx", "CCB生产线"}, {"ccb_pbkj", "CCB磅房会计"},
+// perfRosterUsers 人员花名册（用户 2026-12-02 提供）：真实人员账号，密码统一 123456。
+// 孙总/韩总沿用既有 sunzong/hanzong 账号（已绑定为总部双评 A2/B3），不在此重复注册。
+// 齐宪杰为人事（Z1 本人），主角色人事管理员 1001；其余人员主角色 HX(1122)。
+var perfRosterUsers = []struct {
+	Username, Nick string
+	Authority      uint
+}{
+	{"liuzong", "刘总", 1122}, {"aone", "Aone", 1122}, {"zhouwenjie", "周文杰", 1122},
+	{"qixianjie", "齐宪杰", 1001}, {"xianghao", "向浩", 1122},
+	{"caoquanwei", "曹全伟", 1122}, {"zhangrongyang", "张荣扬", 1122}, {"chenchaogen", "陈朝根", 1122},
+	{"penghuahu", "彭化虎", 1122}, {"xulingxue", "许令学", 1122}, {"xumingdong", "徐明东", 1122},
+	{"yuandehong", "袁德红", 1122}, {"weiyongfeng", "魏永峰", 1122}, {"suwenyuan", "苏文元", 1122}, {"chenyao", "陈瑶", 1122},
+	{"liangchangfu", "梁昌付", 1122}, {"wuzhenbao", "武振宝", 1122}, {"liweican", "李为灿", 1122},
+	{"caizimeng", "蔡自猛", 1122}, {"renyubing", "任育兵", 1122}, {"zhangshuying", "张树营", 1122},
+	{"zhangzike", "张子柯", 1122}, {"yangjinyu", "杨金玉", 1122},
+	{"zhuguangbing", "朱广兵", 1122}, {"mouchaoyun", "牟朝云", 1122}, {"wangjiansheng", "王建生", 1122},
+	{"yedaobao", "叶道报", 1122}, {"tianjun", "田俊", 1122}, {"songcongrong", "宋从容", 1122},
 }
 
-// syncPerfTestUsers 启动时补齐岗位测试账号并挂 HX 角色（已存在的账号不覆盖密码）
-func syncPerfTestUsers() error {
+// perfOldTestUsernames 上一批岗位测试账号（hx_/glc_/ccb_ 前缀），花名册注册后删除
+var perfOldTestUsernames = []string{
+	"hx_xmjl", "hx_kz", "hx_pbkj", "hx_bpg", "hx_jxgl", "hx_jxg", "hx_kgy", "hx_scx",
+	"glc_xmjl", "glc_kz", "glc_pbkj", "glc_jxgl", "glc_scx",
+	"ccb_zz", "ccb_bsg", "ccb_syszr", "ccb_qxg", "ccb_dg", "ccb_scx", "ccb_pbkj",
+}
+
+// syncPerfRoster 启动时：注册花名册真实账号（幂等，已存在不覆盖），并删除上一批岗位测试账号
+func syncPerfRoster() error {
 	db := global.GVA_DB
-	for _, tu := range perfTestUsers {
-		user := system.SysUser{
-			UUID: uuid.New(), Username: tu.Username, NickName: tu.Nick,
-			Password: utils.BcryptHash("123456"), AuthorityId: 1122, Enable: 1,
+	for _, un := range perfOldTestUsernames {
+		var u system.SysUser
+		if err := db.Where("username = ?", un).First(&u).Error; err == nil {
+			db.Exec("DELETE FROM sys_user_authority WHERE sys_user_id = ?", u.ID)
+			db.Exec("DELETE FROM sys_users WHERE id = ?", u.ID)
 		}
-		if err := db.Where("username = ?", tu.Username).FirstOrCreate(&user).Error; err != nil {
+	}
+	for _, ru := range perfRosterUsers {
+		user := system.SysUser{
+			UUID: uuid.New(), Username: ru.Username, NickName: ru.Nick,
+			Password: utils.BcryptHash("123456"), AuthorityId: ru.Authority, Enable: 1,
+		}
+		if err := db.Where("username = ?", ru.Username).FirstOrCreate(&user).Error; err != nil {
 			return err
 		}
-		var cnt int64
-		db.Table("sys_user_authority").Where("sys_user_id = ? AND sys_authority_authority_id = ?", user.ID, 1122).Count(&cnt)
-		if cnt == 0 {
-			if err := db.Table("sys_user_authority").Create(map[string]interface{}{
-				"sys_user_id": user.ID, "sys_authority_authority_id": 1122,
-			}).Error; err != nil {
-				return err
+		for _, authID := range []uint{ru.Authority, 1122} {
+			var cnt int64
+			db.Table("sys_user_authority").Where("sys_user_id = ? AND sys_authority_authority_id = ?", user.ID, authID).Count(&cnt)
+			if cnt == 0 {
+				if err := db.Table("sys_user_authority").Create(map[string]interface{}{
+					"sys_user_id": user.ID, "sys_authority_authority_id": authID,
+				}).Error; err != nil {
+					return err
+				}
 			}
 		}
 	}
