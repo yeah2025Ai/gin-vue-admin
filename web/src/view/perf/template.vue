@@ -63,7 +63,8 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { getPerfProjects, getPerfTemplates, getPerfTemplate, getPerfMetrics } from '@/api/perf'
+import { getPerfProjects, getPerfTemplates, getPerfTemplate, getPerfMetrics, getPerfUsers, updatePerfEvaluator, autoBindPerfEvaluators } from '@/api/perf'
+import { ElMessage } from 'element-plus'
 
 defineOptions({ name: 'PerfTemplate' })
 
