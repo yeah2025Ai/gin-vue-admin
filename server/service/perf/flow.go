@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
@@ -506,3 +507,49 @@ func (s *PerfService) GetEvaluations(periodID uint) (list []EvaluationView, err 
 	}
 	return
 }
+
+// ---------- 评分人绑定 ----------
+
+func (s *PerfService) UpdateEvaluatorRefIDs(id uint, refIDs string) error {
+	return global.GVA_DB.Model(&perf.TemplateEvaluator{}).Where("id = ?", id).Update("ref_ids", refIDs).Error
+}
+
+// AutoBindEvaluators 按备注文字把系统用户昵称匹配进未绑定的 users/cross_users 规则（如备注含「韩总」且存在昵称为韩总的用户）
+func (s *PerfService) AutoBindEvaluators() (map[string]int, error) {
+	var users []system.SysUser
+	if err := global.GVA_DB.Select("id, username, nick_name").Find(&users).Error; err != nil {
+		return nil, err
+	}
+	var evs []perf.TemplateEvaluator
+	if err := global.GVA_DB.Where("type IN ?", []string{perf.EvalUsers, perf.EvalCrossUsers}).Find(&evs).Error; err != nil {
+		return nil, err
+	}
+	bound, skipped := 0, 0
+	for _, ev := range evs {
+		if len(parseRefIDs(ev.RefIDs)) > 0 {
+			skipped++
+			continue
+		}
+		var matched []uint
+		for _, u := range users {
+			name := u.NickName
+			if name == "" {
+				name = u.Username
+			}
+			if name != "" && ev.Note != "" && strings.Contains(ev.Note, name) {
+				matched = append(matched, u.ID)
+			}
+		}
+		if len(matched) == 0 {
+			skipped++
+			continue
+		}
+		b, _ := json.Marshal(matched)
+		if err := global.GVA_DB.Model(&perf.TemplateEvaluator{}).Where("id = ?", ev.ID).Update("ref_ids", string(b)).Error; err != nil {
+			return nil, err
+		}
+		bound++
+	}
+	return map[string]int{"bound": bound, "skipped": skipped}, nil
+}
+

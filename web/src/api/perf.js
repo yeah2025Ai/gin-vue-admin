@@ -22,3 +22,5 @@ export const getPerfPeriodData = (params) => service({ url: '/perf/periodData', 
 export const savePerfPeriodData = (data) => service({ url: '/perf/periodData', method: 'post', data })
 export const closePerfPeriod = (data) => service({ url: '/perf/closePeriod', method: 'post', data })
 export const getPerfEvaluations = (params) => service({ url: '/perf/evaluations', method: 'get', params })
+export const updatePerfEvaluator = (data) => service({ url: '/perf/evaluator', method: 'put', data })
+export const autoBindPerfEvaluators = () => service({ url: '/perf/autoBindEvaluators', method: 'post' })

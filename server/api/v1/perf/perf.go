@@ -301,3 +301,30 @@ func (a *PerfApi) GetEvaluations(c *gin.Context) {
 	}
 	response.OkWithData(list, c)
 }
+
+type updateEvaluatorReq struct {
+	ID     uint   `json:"id"`
+	RefIDs string `json:"refIds"`
+}
+
+func (a *PerfApi) UpdateEvaluator(c *gin.Context) {
+	var req updateEvaluatorReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	if err := perfService.UpdateEvaluatorRefIDs(req.ID, req.RefIDs); err != nil {
+		response.FailWithMessage("绑定失败", c)
+		return
+	}
+	response.OkWithMessage("绑定成功", c)
+}
+
+func (a *PerfApi) AutoBindEvaluators(c *gin.Context) {
+	stats, err := perfService.AutoBindEvaluators()
+	if err != nil {
+		response.FailWithMessage("自动绑定失败", c)
+		return
+	}
+	response.OkWithData(stats, c)
+}

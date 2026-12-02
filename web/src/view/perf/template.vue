@@ -21,6 +21,10 @@
     </div>
 
     <el-drawer v-model="drawerVisible" :title="detailTitle" size="62%">
+      <div style="margin-bottom: 12px">
+        <el-button type="primary" size="small" @click="doAutoBind">按备注自动绑定评分人</el-button>
+        <span style="margin-left: 8px; color: #909399">备注里写了姓名的（如韩总/孙总）会自动匹配同名昵称账号；也可以在每项里手动改绑</span>
+      </div>
       <div v-if="metrics.length" style="margin-bottom: 12px">
         <el-tag v-for="m in metrics" :key="m.ID" type="success" style="margin-right: 8px">
           共享指标：{{ m.name }}（{{ m.unit }}）
@@ -33,9 +37,15 @@
         <el-table-column align="left" label="评分方式" width="110">
           <template #default="scope">{{ modeText(scope.row.scoreMode) }}</template>
         </el-table-column>
-        <el-table-column align="left" label="评分人" min-width="150">
+        <el-table-column align="left" label="评分人" min-width="230">
           <template #default="scope">
-            <div v-for="e in scope.row.evaluators" :key="e.ID">{{ e.note || e.type }}</div>
+            <div v-for="e in scope.row.evaluators" :key="e.ID" style="margin-bottom: 6px">
+              <div>{{ e.note || e.type }}</div>
+              <el-select v-if="e.type === 'users' || e.type === 'cross_users'" :model-value="parseIds(e.refIds)" multiple filterable size="small" placeholder="绑定账号" style="width: 210px" @change="(v) => saveBinding(e, v)">
+                <el-option v-for="u in users" :key="u.ID" :label="u.nickName || u.username" :value="u.ID" />
+              </el-select>
+              <el-tag v-else size="small" type="info">{{ e.type }}</el-tag>
+            </div>
           </template>
         </el-table-column>
         <el-table-column align="left" label="评分标准" min-width="260">
@@ -77,7 +87,25 @@ const loadTemplates = async () => {
   if (mres.code === 0) metrics.value = mres.data || []
 }
 
+const users = ref([])
+const parseIds = (s) => { try { return JSON.parse(s || '[]') } catch { return [] } }
+const saveBinding = async (e, v) => {
+  const res = await updatePerfEvaluator({ id: e.ID, refIds: JSON.stringify(v || []) })
+  if (res.code === 0) ElMessage.success('绑定已保存')
+}
+const doAutoBind = async () => {
+  const res = await autoBindPerfEvaluators()
+  if (res.code === 0) {
+    ElMessage.success(`自动绑定完成：新绑定 ${res.data.bound} 条，跳过 ${res.data.skipped} 条`)
+    if (currentTemplateId.value) await openDetail({ ID: currentTemplateId.value })
+  }
+}
+const currentTemplateId = ref(null)
+
 const openDetail = async (row) => {
+  currentTemplateId.value = row.ID
+  const ures = await getPerfUsers()
+  if (ures.code === 0) users.value = ures.data || []
   const res = await getPerfTemplate({ id: row.ID })
   if (res.code === 0) {
     detailItems.value = res.data.items || []

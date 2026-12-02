@@ -29,5 +29,7 @@ func (r *PerfRouter) InitPerfRouter(Router *gin.RouterGroup) {
 		perfRouter.POST("periodData", perfApi.SavePeriodData)
 		perfRouter.POST("closePeriod", perfApi.ClosePeriod)
 		perfRouter.GET("evaluations", perfApi.GetEvaluations)
+		perfRouter.PUT("evaluator", perfApi.UpdateEvaluator)
+		perfRouter.POST("autoBindEvaluators", perfApi.AutoBindEvaluators)
 	}
 }
