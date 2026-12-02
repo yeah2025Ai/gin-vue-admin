@@ -3,6 +3,7 @@ package initialize
 import (
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/perf"
+	"go.uber.org/zap"
 )
 
 func bizModel() error {
@@ -20,6 +21,10 @@ func bizModel() error {
 	)
 	if err != nil {
 		return err
+	}
+	if err := seedPerf(); err != nil {
+		// 种子导入失败不阻断启动，记录后继续
+		global.GVA_LOG.Error("perf seed failed", zap.Error(err))
 	}
 	return nil
 }
