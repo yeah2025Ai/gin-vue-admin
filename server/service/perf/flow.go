@@ -185,9 +185,9 @@ func positionUserMap(db *gorm.DB, periodID uint) map[string]uint {
 	m := map[string]uint{}
 	for _, p := range parts {
 		var tpl perf.Template
-		if db.First(&tpl, p.TemplateID).Error == nil && tpl.Position != "" {
-			if _, ok := m[tpl.Position]; !ok {
-				m[tpl.Position] = p.UserID
+		if db.First(&tpl, p.TemplateID).Error == nil && tpl.PositionName != "" {
+			if _, ok := m[tpl.PositionName]; !ok {
+				m[tpl.PositionName] = p.UserID
 			}
 		}
 	}
