@@ -55,8 +55,9 @@
                 <el-input v-model="singleForm.comment" type="textarea" :rows="3" placeholder="扣分时填写事实凭据" />
               </el-form-item>
             </el-form>
-            <el-button type="primary" size="large" style="width: 100%" :disabled="isEmptyScore(singleForm)" @click="submitSingle">提交本题</el-button>
-            <div v-if="isEmptyScore(singleForm)" style="margin-top: 6px; text-align: center; color: #909399; font-size: 12px">备注必填：写明评分依据后才能提交</div>
+            <el-button type="primary" size="large" style="width: 100%" :disabled="submitBlocked(singleForm, currentPending.maxScore)" @click="submitSingle">提交本题</el-button>
+            <div v-if="scoreOutOfRange(singleForm, currentPending.maxScore)" style="margin-top: 6px; text-align: center; color: #f56c6c; font-size: 12px">{{ rangeHint(currentPending.maxScore) }}</div>
+            <div v-else-if="isEmptyScore(singleForm)" style="margin-top: 6px; text-align: center; color: #909399; font-size: 12px">备注必填：写明评分依据后才能提交</div>
             <div class="single-nav">
               <el-button size="large" :disabled="singleIdx <= 0" @click="moveSingle(-1)">上一题</el-button>
               <el-button size="large" :disabled="singleIdx >= pendingList.length - 1" @click="moveSingle(1)">下一题</el-button>
@@ -86,9 +87,10 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <span v-if="isEmptyScore(scoreForm)" style="float: left; color: #909399; font-size: 12px; line-height: 32px">备注必填：写明评分依据后才能提交</span>
+        <span v-if="scoreOutOfRange(scoreForm, current.maxScore)" style="float: left; color: #f56c6c; font-size: 12px; line-height: 32px">{{ rangeHint(current.maxScore) }}</span>
+        <span v-else-if="isEmptyScore(scoreForm)" style="float: left; color: #909399; font-size: 12px; line-height: 32px">备注必填：写明评分依据后才能提交</span>
         <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :disabled="isEmptyScore(scoreForm)" @click="submit">提交</el-button>
+        <el-button type="primary" :disabled="submitBlocked(scoreForm, current.maxScore)" @click="submit">提交</el-button>
       </template>
     </el-dialog>
   </div>
@@ -117,6 +119,15 @@ const load = async () => {
 // 备注必填：任何分值都必须写明评分依据，否则不可提交
 const isEmptyScore = (f) => !(f.comment || '').trim()
 
+// 超限拦截：得分超过满分（或扣分项打了正分/扣过 50）不可提交
+const scoreOutOfRange = (f, maxScore) => {
+  const s = f.score
+  if (s === null || s === undefined || s === '') return false
+  return maxScore > 0 ? (s < 0 || s > maxScore) : (s > 0 || s < -50)
+}
+const rangeHint = (maxScore) => (maxScore > 0 ? `得分不能超过满分 ${maxScore} 分` : '扣分项只能填 0 或负数（最多扣 50 分）')
+const submitBlocked = (f, maxScore) => isEmptyScore(f) || scoreOutOfRange(f, maxScore)
+
 const openScore = (row) => {
   current.value = row
   scoreForm.value = { score: row.myScore ?? 0, comment: row.myComment || '' }
@@ -124,6 +135,10 @@ const openScore = (row) => {
 }
 
 const submit = async () => {
+  if (scoreOutOfRange(scoreForm.value, current.value.maxScore)) {
+    ElMessage.error(rangeHint(current.value.maxScore))
+    return
+  }
   const res = await submitPerfScore({ assignmentId: current.value.ID, score: scoreForm.value.score, comment: scoreForm.value.comment })
   if (res.code === 0) {
     ElMessage.success('提交成功')
@@ -161,6 +176,10 @@ const moveSingle = (delta) => {
 const submitSingle = async () => {
   const it = currentPending.value
   if (!it) return
+  if (scoreOutOfRange(singleForm.value, it.maxScore)) {
+    ElMessage.error(rangeHint(it.maxScore))
+    return
+  }
   const res = await submitPerfScore({ assignmentId: it.ID, score: singleForm.value.score, comment: singleForm.value.comment })
   if (res.code === 0) {
     ElMessage.success('提交成功')
