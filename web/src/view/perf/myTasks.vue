@@ -55,7 +55,8 @@
                 <el-input v-model="singleForm.comment" type="textarea" :rows="3" placeholder="扣分时填写事实凭据" />
               </el-form-item>
             </el-form>
-            <el-button type="primary" size="large" style="width: 100%" @click="submitSingle">提交本题</el-button>
+            <el-button type="primary" size="large" style="width: 100%" :disabled="isEmptyScore(singleForm)" @click="submitSingle">提交本题</el-button>
+            <div v-if="isEmptyScore(singleForm)" style="margin-top: 6px; text-align: center; color: #909399; font-size: 12px">得分和备注至少填一项才能提交（给 0 分请写明原因）</div>
             <div class="single-nav">
               <el-button size="large" :disabled="singleIdx <= 0" @click="moveSingle(-1)">上一题</el-button>
               <el-button size="large" :disabled="singleIdx >= pendingList.length - 1" @click="moveSingle(1)">下一题</el-button>
@@ -85,8 +86,9 @@
         </el-form-item>
       </el-form>
       <template #footer>
+        <span v-if="isEmptyScore(scoreForm)" style="float: left; color: #909399; font-size: 12px; line-height: 32px">得分和备注至少填一项（给 0 分请写明原因）</span>
         <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="submit">提交</el-button>
+        <el-button type="primary" :disabled="isEmptyScore(scoreForm)" @click="submit">提交</el-button>
       </template>
     </el-dialog>
   </div>
@@ -111,6 +113,9 @@ const load = async () => {
   const res = await getMyAssignments()
   if (res.code === 0) list.value = res.data || []
 }
+
+// 防空提交：得分为 0/未填 且 备注为空时不可提交（给 0 分必须写明原因）
+const isEmptyScore = (f) => (!f.score || f.score === 0) && !(f.comment || '').trim()
 
 const openScore = (row) => {
   current.value = row
