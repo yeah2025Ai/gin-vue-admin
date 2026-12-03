@@ -100,7 +100,8 @@ func (s *PerfService) SetParticipants(periodID uint, parts []perf.PeriodParticip
 		return errors.New("该周期已展开任务，不能再修改参评名单")
 	}
 	return global.GVA_DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("period_id = ?", periodID).Delete(&perf.PeriodParticipant{}).Error; err != nil {
+		// 必须硬删：名单表有 (period_id,user_id) 唯一索引，软删残行会让重建同名名单报 duplicate key
+		if err := tx.Unscoped().Where("period_id = ?", periodID).Delete(&perf.PeriodParticipant{}).Error; err != nil {
 			return err
 		}
 		for i := range parts {
