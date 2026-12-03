@@ -315,20 +315,30 @@ func (s *PerfService) SubmitScore(userID, assignmentID uint, scoreVal float64, c
 // ---------- 周期数据（共享指标） ----------
 
 type Tier struct {
-	Min   float64  `json:"min"`
-	Max   *float64 `json:"max"`
-	Score float64  `json:"score"`
+	Min    float64  `json:"min"`
+	Max    *float64 `json:"max"`
+	Score  float64  `json:"score"`
+	SubMin *float64 `json:"subMin,omitempty"` // 配套子指标下限（如 GLC 库存档位要求 5/15 标号石子不低于该值）
 }
 
 func CalcTierScore(tiersJSON string, actual float64) float64 {
+	return CalcTierScoreWithSub(tiersJSON, actual, 0, false)
+}
+
+// CalcTierScoreWithSub 双条件档位：主值落档且（该档无 subMin 或子指标值已录入并达到 subMin）才取该档分；无档匹配得 0
+func CalcTierScoreWithSub(tiersJSON string, actual float64, subActual float64, hasSub bool) float64 {
 	var tiers []Tier
 	if err := json.Unmarshal([]byte(tiersJSON), &tiers); err != nil {
 		return 0
 	}
 	for _, t := range tiers {
-		if actual >= t.Min && (t.Max == nil || actual < *t.Max) {
-			return t.Score
+		if actual < t.Min || (t.Max != nil && actual >= *t.Max) {
+			continue
 		}
+		if t.SubMin != nil && (!hasSub || subActual < *t.SubMin) {
+			continue
+		}
+		return t.Score
 	}
 	return 0
 }
@@ -370,30 +380,89 @@ func trimNum(f float64) string {
 	return fmt.Sprintf("%v", f)
 }
 
+// calcMetricScore 计算某共享指标的得分并生成自动备注（支持配套子指标的双条件档位）
+func (s *PerfService) calcMetricScore(periodID uint, metric perf.Metric, tiers string, actual float64) (float64, string) {
+	if metric.SubMetricID == 0 {
+		score := CalcTierScore(tiers, actual)
+		return score, fmt.Sprintf("实际值 %s%s，按当月档位得 %s 分", trimNum(actual), metric.Unit, trimNum(score))
+	}
+	var sub perf.Metric
+	if err := global.GVA_DB.First(&sub, metric.SubMetricID).Error; err != nil {
+		score := CalcTierScore(tiers, actual)
+		return score, fmt.Sprintf("实际值 %s%s，按当月档位得 %s 分", trimNum(actual), metric.Unit, trimNum(score))
+	}
+	var sd perf.PeriodData
+	hasSub := global.GVA_DB.Where("period_id = ? AND metric_id = ?", periodID, sub.ID).First(&sd).Error == nil
+	subActual := 0.0
+	if hasSub {
+		subActual = sd.ActualValue
+	}
+	score := CalcTierScoreWithSub(tiers, actual, subActual, hasSub)
+	if hasSub {
+		return score, fmt.Sprintf("实际值 %s%s（其中%s %s%s），按当月档位得 %s 分", trimNum(actual), metric.Unit, sub.Name, trimNum(subActual), sub.Unit, trimNum(score))
+	}
+	return score, fmt.Sprintf("实际值 %s%s（%s未录入，暂按不达标计），按当月档位得 %s 分", trimNum(actual), metric.Unit, sub.Name, trimNum(score))
+}
+
+// recalcMainMetrics 保存的是配套子指标时，连带重算同周期主指标的得分（自动备注一并刷新）
+func (s *PerfService) recalcMainMetrics(periodID, savedMetricID uint) {
+	var mains []perf.Metric
+	global.GVA_DB.Where("sub_metric_id = ?", savedMetricID).Find(&mains)
+	for _, m := range mains {
+		var d perf.PeriodData
+		if global.GVA_DB.Where("period_id = ? AND metric_id = ?", periodID, m.ID).First(&d).Error != nil {
+			continue
+		}
+		tiers := d.Tiers
+		if tiers == "" {
+			tiers = m.DefaultTiers
+		}
+		score, remark := s.calcMetricScore(periodID, m, tiers, d.ActualValue)
+		updates := map[string]interface{}{"score": score}
+		if strings.HasPrefix(d.Remark, "实际值") {
+			updates["remark"] = remark
+		}
+		global.GVA_DB.Model(&perf.PeriodData{}).Where("id = ?", d.ID).Updates(updates)
+	}
+}
+
 func (s *PerfService) SavePeriodData(userID, periodID, metricID uint, actual float64, tiersJSON, remark string) (perf.PeriodData, error) {
 	var metric perf.Metric
 	if err := global.GVA_DB.First(&metric, metricID).Error; err != nil {
 		return perf.PeriodData{}, err
 	}
+	var existing perf.PeriodData
+	existErr := global.GVA_DB.Where("period_id = ? AND metric_id = ?", periodID, metricID).First(&existing).Error
+	// 当月档位优先级：入参 > 本周期已存档位 > 指标默认档位
 	tiers := tiersJSON
+	if tiers == "" && existErr == nil && existing.Tiers != "" {
+		tiers = existing.Tiers
+	}
 	if tiers == "" {
 		tiers = metric.DefaultTiers
 	}
-	score := CalcTierScore(tiers, actual)
+	score, autoRemark := s.calcMetricScore(periodID, metric, tiers, actual)
 	if remark == "" {
-		remark = fmt.Sprintf("实际值 %s%s，按当月档位得 %s 分", trimNum(actual), metric.Unit, trimNum(score))
+		remark = autoRemark
 	}
-	var d perf.PeriodData
-	err := global.GVA_DB.Where("period_id = ? AND metric_id = ?", periodID, metricID).First(&d).Error
-	if err == gorm.ErrRecordNotFound {
-		d = perf.PeriodData{PeriodID: periodID, MetricID: metricID, Tiers: tiers, ActualValue: actual, Score: score, Remark: remark, EnteredBy: userID}
-		return d, global.GVA_DB.Create(&d).Error
+	if existErr == gorm.ErrRecordNotFound {
+		d := perf.PeriodData{PeriodID: periodID, MetricID: metricID, Tiers: tiers, ActualValue: actual, Score: score, Remark: remark, EnteredBy: userID}
+		if err := global.GVA_DB.Create(&d).Error; err != nil {
+			return perf.PeriodData{}, err
+		}
+		s.recalcMainMetrics(periodID, metricID)
+		return d, nil
 	}
-	if err != nil {
+	if existErr != nil {
+		return perf.PeriodData{}, existErr
+	}
+	d := existing
+	d.Tiers, d.ActualValue, d.Score, d.Remark, d.EnteredBy = tiers, actual, score, remark, userID
+	if err := global.GVA_DB.Save(&d).Error; err != nil {
 		return perf.PeriodData{}, err
 	}
-	d.Tiers, d.ActualValue, d.Score, d.Remark, d.EnteredBy = tiers, actual, score, remark, userID
-	return d, global.GVA_DB.Save(&d).Error
+	s.recalcMainMetrics(periodID, metricID)
+	return d, nil
 }
 
 // ---------- 关周期与汇总 ----------
@@ -757,6 +826,14 @@ func (s *PerfService) FillTestData(operatorID, periodID uint) (map[string]int, e
 		mid := tiers[len(tiers)/2]
 		if _, err := s.SavePeriodData(operatorID, periodID, m.ID, mid.Min, tiersJSON, ""); err == nil {
 			stats["filledMetrics"]++
+			// 带配套子指标的（如 GLC 库存目标）：把子指标填到中间档要求的下限，保证双条件达标
+			if m.SubMetricID > 0 && mid.SubMin != nil {
+				var sd perf.PeriodData
+				serr := global.GVA_DB.Where("period_id = ? AND metric_id = ?", periodID, m.SubMetricID).First(&sd).Error
+				if serr != nil || sd.Remark == "" {
+					_, _ = s.SavePeriodData(operatorID, periodID, m.SubMetricID, *mid.SubMin, "", "")
+				}
+			}
 		}
 	}
 	return stats, nil

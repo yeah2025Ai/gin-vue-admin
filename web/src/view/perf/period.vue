@@ -91,8 +91,12 @@
 
     <el-dialog v-model="dataVisible" title="共享指标修改（Z1）" width="640px">
       <el-table :data="periodData" style="width: 100%">
-        <el-table-column align="left" label="指标" min-width="140">
-          <template #default="scope">{{ scope.row.metric.name }}（{{ scope.row.metric.unit }}）</template>
+        <el-table-column align="left" label="指标" min-width="170">
+          <template #default="scope">
+            <div>{{ scope.row.metric.name }}（{{ scope.row.metric.unit }}）</div>
+            <div v-if="scope.row.metric.subMetricId" style="color: #e6a23c; font-size: 12px">需同时看「{{ subMetricName(scope.row.metric.subMetricId) }}」，两项达标才得分</div>
+            <div v-if="isSubMetric(scope.row.metric.ID)" style="color: #909399; font-size: 12px">配套子指标，本身不单独计分</div>
+          </template>
         </el-table-column>
         <el-table-column align="left" label="当月实际值" width="170">
           <template #default="scope">
@@ -300,6 +304,12 @@ const openData = async (row) => {
     dataVisible.value = true
   }
 }
+
+const subMetricName = (id) => {
+  const v = periodData.value.find((x) => x.metric.ID === id)
+  return v ? v.metric.name : '子指标'
+}
+const isSubMetric = (id) => periodData.value.some((x) => x.metric.subMetricId === id)
 
 const saveData = async (row) => {
   const res = await savePerfPeriodData({ periodId: currentPeriod.value.ID, metricId: row.metric.ID, actualValue: row._actual, tiers: '', remark: '' })

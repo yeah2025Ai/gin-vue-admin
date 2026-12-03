@@ -28,8 +28,9 @@ type Metric struct {
 	global.GVA_MODEL
 	ProjectID    uint   `json:"projectId" gorm:"comment:项目ID;index"`
 	Name         string `json:"name" gorm:"comment:指标名称;size:64"`
-	Unit         string `json:"unit" gorm:"comment:单位（万吨/吨/方）;size:16"`
+	Unit         string `json:"unit" gorm:"comment:单位（吨/方）;size:16"`
 	DefaultTiers string `json:"defaultTiers" gorm:"comment:默认档位JSON;type:text"`
+	SubMetricID  uint   `json:"subMetricId" gorm:"comment:配套子指标ID（如GLC库存目标需同时看5/15标号石子库存，档位subMin为子指标下限）"`
 	Sort         int    `json:"sort" gorm:"comment:排序"`
 }
 

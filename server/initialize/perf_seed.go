@@ -26,9 +26,10 @@ var perfSeedCCB []byte
 var perfSeedHQ []byte
 
 type seedTier struct {
-	Min   float64  `json:"min"`
-	Max   *float64 `json:"max"`
-	Score float64  `json:"score"`
+	Min    float64  `json:"min"`
+	Max    *float64 `json:"max"`
+	Score  float64  `json:"score"`
+	SubMin *float64 `json:"subMin,omitempty"`
 }
 
 type seedEvaluator struct {
@@ -182,6 +183,9 @@ func seedPerf() error {
 		return err
 	}
 	if err := syncDecemberPeriods(); err != nil {
+		return err
+	}
+	if err := fixGLCInventory(); err != nil {
 		return err
 	}
 	if err := fixEvaluatorBindings(); err != nil {
@@ -662,6 +666,66 @@ func applyConfirmedBindings() error {
 		}
 		b, _ := json.Marshal(target)
 		db.Model(&perf.TemplateEvaluator{}).Where("id = ?", ev.ID).Update("ref_ids", string(b))
+	}
+	return nil
+}
+
+// glcInventoryTiers GLC 库存目标双条件档位：总库存落档且 5/15 标号石子达到 subMin 才取该档分
+const glcInventoryTiers = `[{"min":0,"max":25000,"score":0},{"min":25000,"max":30000,"score":5,"subMin":15000},{"min":30000,"max":null,"score":15,"subMin":20000}]`
+
+func calcTierScoreSeed(tiersJSON string, actual, subActual float64, hasSub bool) float64 {
+	var tiers []seedTier
+	if err := json.Unmarshal([]byte(tiersJSON), &tiers); err != nil {
+		return 0
+	}
+	for _, t := range tiers {
+		if actual < t.Min || (t.Max != nil && actual >= *t.Max) {
+			continue
+		}
+		if t.SubMin != nil && (!hasSub || subActual < *t.SubMin) {
+			continue
+		}
+		return t.Score
+	}
+	return 0
+}
+
+// fixGLCInventory GLC 库存得分双条件修正（2026-12-03）：库存目标关联 5/15 标号石子为配套子指标，
+// 同步默认档位、模板题目档位与未结束周期的当月档位，并按双条件重算已录入的库存得分
+func fixGLCInventory() error {
+	db := global.GVA_DB
+	var project perf.Project
+	if err := db.Where("code = ?", "GLC").First(&project).Error; err != nil {
+		return nil
+	}
+	var main, sub perf.Metric
+	if err := db.Where("project_id = ? AND name = ?", project.ID, "库存目标").First(&main).Error; err != nil {
+		return nil
+	}
+	if err := db.Where("project_id = ? AND name = ?", project.ID, "5/15标号石子").First(&sub).Error; err != nil {
+		return nil
+	}
+	if main.SubMetricID != sub.ID || main.DefaultTiers != glcInventoryTiers {
+		if err := db.Model(&perf.Metric{}).Where("id = ?", main.ID).Updates(map[string]interface{}{"sub_metric_id": sub.ID, "default_tiers": glcInventoryTiers}).Error; err != nil {
+			return err
+		}
+	}
+	_ = db.Model(&perf.TemplateItem{}).Where("metric_id = ?", main.ID).Update("tier_config", glcInventoryTiers).Error
+	var periodIDs []uint
+	db.Model(&perf.Period{}).Where("project_id = ? AND status < 2", project.ID).Pluck("id", &periodIDs)
+	for _, pid := range periodIDs {
+		var d perf.PeriodData
+		if db.Where("period_id = ? AND metric_id = ?", pid, main.ID).First(&d).Error != nil {
+			continue
+		}
+		var sd perf.PeriodData
+		hasSub := db.Where("period_id = ? AND metric_id = ?", pid, sub.ID).First(&sd).Error == nil
+		subActual := 0.0
+		if hasSub {
+			subActual = sd.ActualValue
+		}
+		score := calcTierScoreSeed(glcInventoryTiers, d.ActualValue, subActual, hasSub)
+		_ = db.Model(&perf.PeriodData{}).Where("id = ?", d.ID).Updates(map[string]interface{}{"tiers": glcInventoryTiers, "score": score}).Error
 	}
 	return nil
 }
