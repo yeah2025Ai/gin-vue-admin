@@ -176,7 +176,7 @@ func (s *PerfService) CreateTemplateReminder(operatorID, templateID uint) error 
 	return global.GVA_DB.Create(&perf.TemplateReminder{TemplateID: templateID, CreatedBy: operatorID}).Error
 }
 
-// GetStandards 全部岗位评分标准（所有登录用户可预览），标出当前用户自己的岗位与各岗位最近提醒时间
+// GetStandards 本人岗位评分标准：只返回当前用户在各项目最近一期参评的岗位模板（与其他岗位无关的不下发），含最近提醒时间
 func (s *PerfService) GetStandards(userID uint) ([]StandardTemplate, error) {
 	type partRow struct {
 		TemplateID uint
@@ -223,6 +223,9 @@ func (s *PerfService) GetStandards(userID uint) ([]StandardTemplate, error) {
 		var templates []perf.Template
 		global.GVA_DB.Where("project_id = ?", pr.ID).Order("sort").Find(&templates)
 		for _, t := range templates {
+			if !mine[t.ID] {
+				continue // 只显示本人岗位的评分标准
+			}
 			var items []perf.TemplateItem
 			global.GVA_DB.Where("template_id = ?", t.ID).Order("sort").Find(&items)
 			st := StandardTemplate{TemplateID: t.ID, ProjectID: pr.ID, ProjectName: pr.Name, PositionName: t.PositionName, IsMine: mine[t.ID], Items: []StandardItem{}}

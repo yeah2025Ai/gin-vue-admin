@@ -40,10 +40,11 @@
       </section>
 
       <section
+        v-if="standardGroups.length"
         class="rounded-xl border border-slate-200/80 bg-white px-5 py-5 shadow-sm dark:border-slate-700 dark:bg-slate-800"
       >
         <h2 class="mb-1 text-sm font-medium text-slate-700 dark:text-slate-200">岗位评分标准</h2>
-        <p class="mb-3 text-xs text-slate-400">开始评分前先预览各岗位的打分项目；人事更新标准并发出提醒后，对应岗位会带「已更新提醒」标记</p>
+        <p class="mb-3 text-xs text-slate-400">开始评分前先预览本岗位的打分项目；人事更新标准并发出提醒后，这里会带「已更新提醒」标记</p>
         <div v-for="g in standardGroups" :key="g.projectId" class="mb-4">
           <p class="mb-2 text-xs font-medium tracking-wide text-slate-500 dark:text-slate-400">{{ g.projectName }}</p>
           <el-collapse v-model="openStandards">
@@ -66,7 +67,6 @@
             </el-collapse-item>
           </el-collapse>
         </div>
-        <p v-if="!standardGroups.length" class="text-sm text-slate-400">暂无评分标准</p>
       </section>
     </div>
   </div>
@@ -106,7 +106,7 @@
     router.push({ name: item.name })
   }
 
-  // 岗位评分标准：全部岗位可预览，我的岗位默认展开并置顶标记
+  // 岗位评分标准：只显示本人岗位（后端已过滤），默认展开
   const standardGroups = ref([])
   const openStandards = ref([])
   const modeText = (m) => ({ data_tier: '数据档位', single: '单人评分', multi_avg: '多人平均', self: '员工自评', hq: '总部核评' }[m] || m)
