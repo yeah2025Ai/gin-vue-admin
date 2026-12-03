@@ -273,6 +273,9 @@ func (s *PerfService) SubmitScore(userID, assignmentID uint, scoreVal float64, c
 	if period.Status != 1 {
 		return errors.New("该周期不在评分中状态")
 	}
+	if strings.TrimSpace(comment) == "" {
+		return errors.New("备注必填：请写明评分依据后再提交")
+	}
 	var item perf.TemplateItem
 	if err := global.GVA_DB.First(&item, a.ItemID).Error; err != nil {
 		return err

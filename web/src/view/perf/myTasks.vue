@@ -51,12 +51,12 @@
               <el-form-item label="得分">
                 <el-input-number v-model="singleForm.score" :step="0.5" :precision="1" :max="currentPending.maxScore > 0 ? currentPending.maxScore : 0" :min="currentPending.maxScore > 0 ? 0 : -50" size="large" style="width: 100%" />
               </el-form-item>
-              <el-form-item label="凭据/备注">
+              <el-form-item label="凭据/备注（必填）">
                 <el-input v-model="singleForm.comment" type="textarea" :rows="3" placeholder="扣分时填写事实凭据" />
               </el-form-item>
             </el-form>
             <el-button type="primary" size="large" style="width: 100%" :disabled="isEmptyScore(singleForm)" @click="submitSingle">提交本题</el-button>
-            <div v-if="isEmptyScore(singleForm)" style="margin-top: 6px; text-align: center; color: #909399; font-size: 12px">得分和备注至少填一项才能提交（给 0 分请写明原因）</div>
+            <div v-if="isEmptyScore(singleForm)" style="margin-top: 6px; text-align: center; color: #909399; font-size: 12px">备注必填：写明评分依据后才能提交</div>
             <div class="single-nav">
               <el-button size="large" :disabled="singleIdx <= 0" @click="moveSingle(-1)">上一题</el-button>
               <el-button size="large" :disabled="singleIdx >= pendingList.length - 1" @click="moveSingle(1)">下一题</el-button>
@@ -81,12 +81,12 @@
         <el-form-item label="得分">
           <el-input-number v-model="scoreForm.score" :step="0.5" :precision="1" :max="current.maxScore > 0 ? current.maxScore : 0" :min="current.maxScore > 0 ? 0 : -50" style="width: 200px" />
         </el-form-item>
-        <el-form-item label="凭据/备注">
+        <el-form-item label="凭据/备注（必填）">
           <el-input v-model="scoreForm.comment" type="textarea" :rows="3" placeholder="扣分时填写事实凭据" />
         </el-form-item>
       </el-form>
       <template #footer>
-        <span v-if="isEmptyScore(scoreForm)" style="float: left; color: #909399; font-size: 12px; line-height: 32px">得分和备注至少填一项（给 0 分请写明原因）</span>
+        <span v-if="isEmptyScore(scoreForm)" style="float: left; color: #909399; font-size: 12px; line-height: 32px">备注必填：写明评分依据后才能提交</span>
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :disabled="isEmptyScore(scoreForm)" @click="submit">提交</el-button>
       </template>
@@ -114,8 +114,8 @@ const load = async () => {
   if (res.code === 0) list.value = res.data || []
 }
 
-// 防空提交：得分为 0/未填 且 备注为空时不可提交（给 0 分必须写明原因）
-const isEmptyScore = (f) => (!f.score || f.score === 0) && !(f.comment || '').trim()
+// 备注必填：任何分值都必须写明评分依据，否则不可提交
+const isEmptyScore = (f) => !(f.comment || '').trim()
 
 const openScore = (row) => {
   current.value = row
