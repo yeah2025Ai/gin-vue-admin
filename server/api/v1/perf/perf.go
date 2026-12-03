@@ -329,8 +329,9 @@ func (a *PerfApi) GetEvaluations(c *gin.Context) {
 }
 
 type updateEvaluatorReq struct {
-	ID     uint   `json:"id"`
-	RefIDs string `json:"refIds"`
+	ID     uint    `json:"id"`
+	RefIDs *string `json:"refIds"`
+	Note   *string `json:"note"`
 }
 
 func (a *PerfApi) UpdateEvaluator(c *gin.Context) {
@@ -339,9 +340,17 @@ func (a *PerfApi) UpdateEvaluator(c *gin.Context) {
 		response.FailWithMessage(err.Error(), c)
 		return
 	}
-	if err := perfService.UpdateEvaluatorRefIDs(req.ID, req.RefIDs); err != nil {
-		response.FailWithMessage("绑定失败", c)
-		return
+	if req.RefIDs != nil {
+		if err := perfService.UpdateEvaluatorRefIDs(req.ID, *req.RefIDs); err != nil {
+			response.FailWithMessage("绑定失败", c)
+			return
+		}
+	}
+	if req.Note != nil {
+		if err := perfService.UpdateEvaluatorNote(req.ID, *req.Note); err != nil {
+			response.FailWithMessage("保存失败", c)
+			return
+		}
 	}
 	response.OkWithMessage("绑定成功", c)
 }

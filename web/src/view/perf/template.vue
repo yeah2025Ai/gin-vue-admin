@@ -42,11 +42,19 @@
         <el-table-column align="left" label="评分人" min-width="230">
           <template #default="scope">
             <div v-for="e in scope.row.evaluators" :key="e.ID" style="margin-bottom: 6px">
-              <div>{{ e.note || e.type }}</div>
-              <el-select v-if="e.type === 'users' || e.type === 'cross_users'" :model-value="parseIds(e.refIds)" multiple filterable size="small" placeholder="绑定账号" style="width: 210px" @change="(v) => saveBinding(e, v)">
-                <el-option v-for="u in users" :key="u.ID" :label="u.nickName || u.username" :value="u.ID" />
-              </el-select>
-              <el-tag v-else size="small" type="info">{{ e.type }}</el-tag>
+              <template v-if="e.type === 'superior_role'">
+                <div style="color: #606266">直属上级岗位（启用评分时按当期名单自动找该岗位的人打分）</div>
+                <el-select :model-value="e.note" filterable size="small" placeholder="选择上级岗位" style="width: 210px" @change="(v) => saveSuperior(e, v)">
+                  <el-option v-for="p in projectPositions" :key="p" :label="p" :value="p" />
+                </el-select>
+              </template>
+              <template v-else>
+                <div>{{ e.note || e.type }}</div>
+                <el-select v-if="e.type === 'users' || e.type === 'cross_users'" :model-value="parseIds(e.refIds)" multiple filterable size="small" placeholder="绑定账号" style="width: 210px" @change="(v) => saveBinding(e, v)">
+                  <el-option v-for="u in users" :key="u.ID" :label="u.nickName || u.username" :value="u.ID" />
+                </el-select>
+                <el-tag v-else size="small" type="info">{{ typeText[e.type] || e.type }}</el-tag>
+              </template>
             </div>
           </template>
         </el-table-column>
@@ -150,6 +158,15 @@ const parseIds = (s) => { try { return JSON.parse(s || '[]') } catch { return []
 const saveBinding = async (e, v) => {
   const res = await updatePerfEvaluator({ id: e.ID, refIds: JSON.stringify(v || []) })
   if (res.code === 0) ElMessage.success('绑定已保存')
+}
+const typeText = { role: '按角色', project_all: '全项目互评', self: '本人自评', data_z1: '总部/Z1' }
+const projectPositions = computed(() => [...new Set(templates.value.map((t) => t.positionName || t.position).filter(Boolean))])
+const saveSuperior = async (e, v) => {
+  const res = await updatePerfEvaluator({ id: e.ID, note: v })
+  if (res.code === 0) {
+    e.note = v
+    ElMessage.success('上级岗位已保存')
+  }
 }
 const doAutoBind = async () => {
   const res = await autoBindPerfEvaluators()

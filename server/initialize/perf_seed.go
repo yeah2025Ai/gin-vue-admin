@@ -8,6 +8,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/perf"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
+	perfsvc "github.com/flipped-aurora/gin-vue-admin/server/service/perf"
 	"github.com/flipped-aurora/gin-vue-admin/server/utils"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -187,6 +188,12 @@ func seedPerf() error {
 	}
 	if err := fixGLCInventory(); err != nil {
 		return err
+	}
+	// 为评分中的周期补齐缺失的评分任务（如 superior_role 按岗位解析出上级后新增的任务）；失败只记日志不阻断启动
+	if n, err := (&perfsvc.PerfService{}).SupplementScoringPeriods(); err != nil {
+		global.GVA_LOG.Error("perf: 补齐评分任务失败", zap.Error(err))
+	} else if n > 0 {
+		global.GVA_LOG.Info("perf: 已为评分中周期补齐缺失的评分任务", zap.Int("created", n))
 	}
 	if err := fixEvaluatorBindings(); err != nil {
 		return err

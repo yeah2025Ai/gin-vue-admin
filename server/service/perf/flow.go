@@ -142,6 +142,7 @@ func (s *PerfService) ExpandPeriod(periodID uint) (map[string]int, error) {
 	for _, p := range parts {
 		allUserIDs = append(allUserIDs, p.UserID)
 	}
+	posUsers := positionUserMap(global.GVA_DB, periodID)
 	stats := map[string]int{"evaluations": 0, "assignments": 0}
 	err := global.GVA_DB.Transaction(func(tx *gorm.DB) error {
 		for _, part := range parts {
@@ -158,39 +159,7 @@ func (s *PerfService) ExpandPeriod(periodID uint) (map[string]int, error) {
 				if item.ScoreMode == perf.ModeDataTier {
 					continue // 数据项不建任务，分由周期数据提供
 				}
-				var evs []perf.TemplateEvaluator
-				tx.Where("item_id = ?", item.ID).Find(&evs)
-				seen := map[uint]bool{}
-				var evaluatorIDs []uint
-				add := func(id uint) {
-					if id > 0 && !seen[id] {
-						seen[id] = true
-						evaluatorIDs = append(evaluatorIDs, id)
-					}
-				}
-				for _, ev := range evs {
-					switch ev.Type {
-					case perf.EvalSelf:
-						add(part.UserID)
-					case perf.EvalUsers, perf.EvalCrossUsers:
-						for _, id := range parseRefIDs(ev.RefIDs) {
-							add(id)
-						}
-					case perf.EvalRole, perf.EvalSuperiorRole:
-						for _, id := range usersByRoles(parseRefIDs(ev.RefIDs)) {
-							add(id)
-						}
-					case perf.EvalProjectAll:
-						for _, uid := range allUserIDs {
-							if uid != part.UserID {
-								add(uid)
-							}
-						}
-					}
-				}
-				if item.MaxEvaluators > 0 && len(evaluatorIDs) > item.MaxEvaluators {
-					evaluatorIDs = evaluatorIDs[:item.MaxEvaluators]
-				}
+				evaluatorIDs := resolveItemEvaluators(tx, item, part.UserID, posUsers, allUserIDs)
 				for _, eid := range evaluatorIDs {
 					as := perf.Assignment{PeriodID: periodID, EvaluationID: eval.ID, ItemID: item.ID, EvaluatorID: eid, Status: 0}
 					if err := tx.Create(&as).Error; err != nil {
@@ -206,6 +175,149 @@ func (s *PerfService) ExpandPeriod(periodID uint) (map[string]int, error) {
 		return nil, err
 	}
 	return stats, nil
+}
+
+
+// positionUserMap 某周期参评名单中「岗位名 → 用户ID」的映射，供 superior_role 按岗位找直属上级
+func positionUserMap(db *gorm.DB, periodID uint) map[string]uint {
+	var parts []perf.PeriodParticipant
+	db.Where("period_id = ?", periodID).Find(&parts)
+	m := map[string]uint{}
+	for _, p := range parts {
+		var tpl perf.Template
+		if db.First(&tpl, p.TemplateID).Error == nil && tpl.Position != "" {
+			if _, ok := m[tpl.Position]; !ok {
+				m[tpl.Position] = p.UserID
+			}
+		}
+	}
+	return m
+}
+
+// resolveSuperior 按岗位名找直属上级：备注是岗位名（如 项目经理/矿长/站长），在当期名单里按岗位匹配到具体人（不评自己）
+func resolveSuperior(note string, posUsers map[string]uint, evaluateeID uint) uint {
+	note = strings.TrimSpace(note)
+	if note == "" {
+		return 0
+	}
+	for pos, uid := range posUsers { // 先精确匹配
+		if uid != evaluateeID && note == pos {
+			return uid
+		}
+	}
+	for pos, uid := range posUsers { // 再包含匹配（如备注「矿长」对岗位「矿长（兼生产线生产及维保、库管）」）
+		if uid != evaluateeID && (strings.Contains(pos, note) || strings.Contains(note, pos)) {
+			return uid
+		}
+	}
+	return 0
+}
+
+// resolveItemEvaluators 按题目的评分人规则解析出评分人用户ID（去重、按人数上限截断）
+func resolveItemEvaluators(tx *gorm.DB, item perf.TemplateItem, evaluateeID uint, posUsers map[string]uint, allUserIDs []uint) []uint {
+	var evs []perf.TemplateEvaluator
+	tx.Where("item_id = ?", item.ID).Find(&evs)
+	seen := map[uint]bool{}
+	var evaluatorIDs []uint
+	add := func(id uint) {
+		if id > 0 && !seen[id] {
+			seen[id] = true
+			evaluatorIDs = append(evaluatorIDs, id)
+		}
+	}
+	for _, ev := range evs {
+		switch ev.Type {
+		case perf.EvalSelf:
+			add(evaluateeID)
+		case perf.EvalUsers, perf.EvalCrossUsers:
+			for _, id := range parseRefIDs(ev.RefIDs) {
+				add(id)
+			}
+		case perf.EvalRole:
+			for _, id := range usersByRoles(parseRefIDs(ev.RefIDs)) {
+				add(id)
+			}
+		case perf.EvalSuperiorRole:
+			if id := resolveSuperior(ev.Note, posUsers, evaluateeID); id > 0 {
+				add(id)
+			}
+			for _, id := range usersByRoles(parseRefIDs(ev.RefIDs)) {
+				add(id)
+			}
+		case perf.EvalProjectAll:
+			for _, uid := range allUserIDs {
+				if uid != evaluateeID {
+					add(uid)
+				}
+			}
+		}
+	}
+	if item.MaxEvaluators > 0 && len(evaluatorIDs) > item.MaxEvaluators {
+		evaluatorIDs = evaluatorIDs[:item.MaxEvaluators]
+	}
+	return evaluatorIDs
+}
+
+// SupplementScoringPeriods 为所有评分中（status=1）的周期补齐缺失的评分任务：
+// 评分人规则后来才解析出具体人时（如 superior_role 按岗位找上级），已展开的周期不会自动新增任务，
+// 这里按当前规则补建缺失项；已有任务与评分一律不动。启动时由种子同步调用。
+func (s *PerfService) SupplementScoringPeriods() (int, error) {
+	var periods []perf.Period
+	if err := global.GVA_DB.Where("status = ?", 1).Find(&periods).Error; err != nil {
+		return 0, err
+	}
+	created := 0
+	for _, period := range periods {
+		n, err := s.supplementPeriod(period.ID)
+		if err != nil {
+			return created, err
+		}
+		created += n
+	}
+	return created, nil
+}
+
+func (s *PerfService) supplementPeriod(periodID uint) (int, error) {
+	created := 0
+	err := global.GVA_DB.Transaction(func(tx *gorm.DB) error {
+		var parts []perf.PeriodParticipant
+		if err := tx.Where("period_id = ?", periodID).Find(&parts).Error; err != nil {
+			return err
+		}
+		posUsers := positionUserMap(tx, periodID)
+		var allUserIDs []uint
+		for _, p := range parts {
+			allUserIDs = append(allUserIDs, p.UserID)
+		}
+		for _, part := range parts {
+			var eval perf.Evaluation
+			if err := tx.Where("period_id = ? AND user_id = ?", periodID, part.UserID).First(&eval).Error; err != nil {
+				continue
+			}
+			var items []perf.TemplateItem
+			if err := tx.Where("template_id = ?", part.TemplateID).Order("sort").Find(&items).Error; err != nil {
+				return err
+			}
+			for _, item := range items {
+				if item.ScoreMode == perf.ModeDataTier {
+					continue
+				}
+				for _, eid := range resolveItemEvaluators(tx, item, part.UserID, posUsers, allUserIDs) {
+					var cnt int64
+					tx.Model(&perf.Assignment{}).Where("evaluation_id = ? AND item_id = ? AND evaluator_id = ?", eval.ID, item.ID, eid).Count(&cnt)
+					if cnt > 0 {
+						continue
+					}
+					if err := tx.Create(&perf.Assignment{PeriodID: periodID, EvaluationID: eval.ID, ItemID: item.ID, EvaluatorID: eid, Status: 0}).Error; err != nil {
+						return err
+					}
+					created++
+				}
+			}
+		}
+		return nil
+	})
+	return created, err
 }
 
 // ---------- 我的评分任务 ----------
@@ -585,6 +697,11 @@ func (s *PerfService) GetEvaluations(periodID uint) (list []EvaluationView, err 
 
 func (s *PerfService) UpdateEvaluatorRefIDs(id uint, refIDs string) error {
 	return global.GVA_DB.Model(&perf.TemplateEvaluator{}).Where("id = ?", id).Update("ref_ids", refIDs).Error
+}
+
+// UpdateEvaluatorNote 修改评分人规则的备注（superior_role 的备注即直属上级岗位名）
+func (s *PerfService) UpdateEvaluatorNote(id uint, note string) error {
+	return global.GVA_DB.Model(&perf.TemplateEvaluator{}).Where("id = ?", id).Update("note", note).Error
 }
 
 // AutoBindEvaluators 按备注文字把系统用户昵称匹配进未绑定的 users/cross_users 规则（如备注含「韩总」且存在昵称为韩总的用户）
