@@ -22,6 +22,7 @@ func bizModel() error {
 		perf.Score{},
 		perf.Appeal{},
 		perf.ScoreAdjustment{},
+		perf.TemplateReminder{},
 	)
 	if err != nil {
 		return err

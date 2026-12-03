@@ -44,6 +44,8 @@ func (r *PerfRouter) InitPerfRouter(Router *gin.RouterGroup) {
 		perfRouter.GET("exportPersonal", perfApi.ExportPersonal)
 		perfRouter.GET("exportSummary", perfApi.ExportSummary)
 		perfRouter.GET("exportUsers", perfApi.ExportUsers)
+		perfRouter.GET("standards", perfApi.GetStandards)
+		perfRouter.POST("templateReminder", perfApi.CreateTemplateReminder)
 		perfRouter.POST("autoBindEvaluators", perfApi.AutoBindEvaluators)
 	}
 }

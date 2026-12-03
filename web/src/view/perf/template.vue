@@ -12,9 +12,10 @@
         <el-table-column align="left" label="状态" width="100">
           <template #default="scope">{{ scope.row.status === 1 ? '启用' : '停用' }}</template>
         </el-table-column>
-        <el-table-column align="left" label="操作" width="140">
+        <el-table-column align="left" label="操作" width="210">
           <template #default="scope">
             <el-button type="primary" link icon="view" @click="openDetail(scope.row)">查看明细</el-button>
+            <el-button type="warning" link icon="bell" @click="doRemind(scope.row)">提醒本岗位</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -119,7 +120,7 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { getPerfProjects, getPerfTemplates, getPerfTemplate, getPerfMetrics, getPerfUsers, updatePerfEvaluator, autoBindPerfEvaluators, createPerfTemplateItem, updatePerfTemplateItem, deletePerfTemplateItem } from '@/api/perf'
+import { getPerfProjects, getPerfTemplates, getPerfTemplate, getPerfMetrics, getPerfUsers, updatePerfEvaluator, autoBindPerfEvaluators, createPerfTemplateItem, updatePerfTemplateItem, deletePerfTemplateItem, createPerfTemplateReminder } from '@/api/perf'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 defineOptions({ name: 'PerfTemplate' })
@@ -158,6 +159,14 @@ const doAutoBind = async () => {
   }
 }
 const currentTemplateId = ref(null)
+
+const doRemind = async (row) => {
+  try {
+    await ElMessageBox.confirm(`提醒「${row.positionName}」岗位人员查看最新评分标准？他们会在仪表盘「岗位评分标准」里看到更新提示。`, '提醒本岗位', { type: 'warning' })
+  } catch { return }
+  const res = await createPerfTemplateReminder({ templateId: row.ID })
+  if (res.code === 0) ElMessage.success('已提醒')
+}
 
 const itemFormVisible = ref(false)
 const itemForm = ref({})

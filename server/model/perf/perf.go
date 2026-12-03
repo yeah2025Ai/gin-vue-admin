@@ -209,3 +209,13 @@ type ScoreAdjustment struct {
 }
 
 func (ScoreAdjustment) TableName() string { return "perf_score_adjustments" }
+
+// TemplateReminder 人事管理员对某岗位模板的一次「提醒查看评分标准」记录：
+// 该岗位人员在仪表盘「岗位评分标准」区会看到更新提醒标记
+type TemplateReminder struct {
+	global.GVA_MODEL
+	TemplateID uint `json:"templateId" gorm:"comment:岗位模板ID;index"`
+	CreatedBy  uint `json:"createdBy" gorm:"comment:提醒人用户ID"`
+}
+
+func (TemplateReminder) TableName() string { return "perf_template_reminders" }

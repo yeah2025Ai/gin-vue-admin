@@ -112,6 +112,8 @@ func seedPerf() error {
 		}
 		metricIDs[m.Project+"|"+m.Name] = mt.ID
 	}
+	// 单位修正（2026-12-03）：华兴指标档位数值以吨计，早期种子误写「万吨」，统一改为「吨」
+	_ = db.Model(&perf.Metric{}).Where("unit = ?", "万吨").Update("unit", "吨").Error
 	for ti, t := range sf.Templates {
 		tpl := perf.Template{ProjectID: projectIDs[t.Project], PositionName: t.Position, Sort: ti + 1, Status: 1}
 		if err := db.Where("project_id = ? AND position_name = ?", tpl.ProjectID, tpl.PositionName).FirstOrCreate(&tpl).Error; err != nil {
@@ -230,6 +232,8 @@ var perfAPIList = []struct{ Path, Method, Desc string }{
 	{"/perf/exportPersonal", "GET", "绩效-导出个人表"},
 	{"/perf/exportSummary", "GET", "绩效-导出汇总表"},
 	{"/perf/exportUsers", "GET", "绩效-导出用户名单"},
+	{"/perf/standards", "GET", "绩效-岗位评分标准"},
+	{"/perf/templateReminder", "POST", "绩效-提醒岗位人员"},
 }
 
 // perfZ1AuthorityID 人事管理员（Z1）角色ID：唯一能看绩效结果/匿名痕迹、能导出的角色（admin 账号自动挂此角色）
@@ -240,13 +244,13 @@ const perfZ1AuthorityID = 1001
 // 全部绩效接口只授 1001；普通用户(888)与子角色(8881)只授交分接口；admin 账号在菜单同步时自动挂 1001 角色。
 func syncPerfApis() error {
 	db := global.GVA_DB
-	taskAPIs := []struct{ Path, Method string }{{"/perf/myAssignments", "GET"}, {"/perf/score", "POST"}}
+	taskAPIs := []struct{ Path, Method string }{{"/perf/myAssignments", "GET"}, {"/perf/score", "POST"}, {"/perf/standards", "GET"}}
 	// 清理：删除不存在的 8888 角色的全部绩效授权
 	if err := db.Exec("DELETE FROM casbin_rule WHERE ptype = 'p' AND v0 = '8888' AND v1 LIKE '/perf/%'").Error; err != nil {
 		return err
 	}
 	// 清理：普通用户(888)只保留交分接口，其余绩效授权全部收回
-	if err := db.Exec("DELETE FROM casbin_rule WHERE ptype = 'p' AND v0 = '888' AND v1 LIKE '/perf/%' AND NOT ((v1 = '/perf/myAssignments' AND v2 = 'GET') OR (v1 = '/perf/score' AND v2 = 'POST'))").Error; err != nil {
+	if err := db.Exec("DELETE FROM casbin_rule WHERE ptype = 'p' AND v0 = '888' AND v1 LIKE '/perf/%' AND NOT ((v1 = '/perf/myAssignments' AND v2 = 'GET') OR (v1 = '/perf/score' AND v2 = 'POST') OR (v1 = '/perf/standards' AND v2 = 'GET'))").Error; err != nil {
 		return err
 	}
 	grant := func(roleID, path, method string) error {

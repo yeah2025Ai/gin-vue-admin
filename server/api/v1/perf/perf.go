@@ -79,6 +79,32 @@ func (a *PerfApi) GetTemplateDetail(c *gin.Context) {
 	response.OkWithData(detail, c)
 }
 
+func (a *PerfApi) GetStandards(c *gin.Context) {
+	list, err := perfService.GetStandards(utils.GetUserID(c))
+	if err != nil {
+		response.FailWithMessage("获取失败", c)
+		return
+	}
+	response.OkWithData(list, c)
+}
+
+type templateReminderReq struct {
+	TemplateID uint `json:"templateId"`
+}
+
+func (a *PerfApi) CreateTemplateReminder(c *gin.Context) {
+	var req templateReminderReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	if err := perfService.CreateTemplateReminder(utils.GetUserID(c), req.TemplateID); err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	response.OkWithMessage("已提醒：该岗位人员将在仪表盘「岗位评分标准」看到更新提示", c)
+}
+
 func (a *PerfApi) CreateTemplateItem(c *gin.Context) {
 	var item perf.TemplateItem
 	if err := c.ShouldBindJSON(&item); err != nil {
